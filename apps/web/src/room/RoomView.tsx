@@ -755,6 +755,7 @@ function RoomWorkspace({
           setSidebarOpen(false);
         }}
         demo={demo !== undefined}
+        ended={closed !== null}
         code={session.code}
         people={snap.people}
         hostOnly={hostOnly}
@@ -876,7 +877,7 @@ function RoomWorkspace({
               <Avatar key={p.pid} person={p} />
             ))}
           </span>
-          {demo ? null : (
+          {demo || closed ? null : (
             <button
               type="button"
               onClick={() => {
@@ -892,7 +893,7 @@ function RoomWorkspace({
           <ThemeToggle className="ml-1" />
           <RoomMenu
             onShare={
-              demo
+              demo || closed
                 ? undefined
                 : () => {
                     setShareOpen(true);

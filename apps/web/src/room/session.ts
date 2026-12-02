@@ -120,6 +120,7 @@ export const IDLE_CLOSE_MS = 5 * 24 * 3600 * 1000;
 export const QUIET_NOTICE_MS = 4 * 24 * 3600 * 1000;
 /** the host may be away this long before the next person takes over (the server decides) */
 export const HOST_AWAY_MS = 60_000;
+const ENDING_FLUSH_MS = 400;
 
 export interface RosterEntry {
   name: string;
@@ -691,6 +692,8 @@ export class RoomSession {
     if (!access) return { ok: false, reason: 'unavailable' };
     // the closed room's channel passes nothing on: tell everyone first, the server decides
     markEnding(this.doc);
+    // (a moment for the mark to go out: once the room is closed its channel passes nothing on)
+    await new Promise((resolve) => setTimeout(resolve, ENDING_FLUSH_MS));
     const res = await access.backend.endRoom(access.room.id);
     if (res.ok && !this.stopped) {
       this.update({ closed: { at: Date.now(), reason: 'ended' } });
@@ -844,14 +847,20 @@ export class RoomSession {
       if (clients.length > 0) removeAwarenessStates(this.awareness, clients, 'removed');
     }
     this.refresh();
-    if (
-      isMarkedRemoved(this.doc, this.deps.pid) ||
-      isMarkedDeleted(this.doc) ||
-      (isMarkedEnding(this.doc) && !this.snapshot.closed)
-    ) {
+    if (isMarkedRemoved(this.doc, this.deps.pid) || isMarkedDeleted(this.doc)) void this.beat();
+    if (isMarkedEnding(this.doc) && !this.snapshot.closed && !this.endingChecks) {
+      // the mark is written just before the host asks the server: ask now and a moment later
+      this.endingChecks = true;
       void this.beat();
+      for (const ms of [1500, 5000]) {
+        setTimeout(() => {
+          if (!this.stopped && !this.snapshot.closed) void this.beat();
+        }, ms);
+      }
     }
   };
+
+  private endingChecks = false;
 
   private createRoom(create: CreateOptions): void {
     initRoom(this.doc, {

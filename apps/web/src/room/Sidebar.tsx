@@ -156,6 +156,7 @@ export function Sidebar({
   open,
   onClose,
   demo,
+  ended = false,
   code,
   people,
   hostOnly,
@@ -174,6 +175,8 @@ export function Sidebar({
   open: boolean;
   onClose: () => void;
   demo: boolean;
+  /** the room has ended: nobody new can join, so no invite */
+  ended?: boolean;
   code: string;
   people: PersonView[];
   hostOnly: boolean;
@@ -256,6 +259,14 @@ export function Sidebar({
         {demo ? (
           <p className="rounded-xl bg-surface-2 px-3 py-3 text-xs leading-relaxed text-text-muted">
             This demo room lives only in your browser. Start your own room to invite your team.
+          </p>
+        ) : ended ? (
+          <p
+            className="rounded-xl bg-surface-2 px-3 py-3 text-xs leading-relaxed text-text-muted"
+            data-testid="invite-ended"
+          >
+            Room {formatRoomCode(code)} has ended. Nobody new can join; the people who were in it
+            can still read and export it.
           </p>
         ) : (
           <section
