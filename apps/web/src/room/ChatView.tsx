@@ -273,7 +273,7 @@ function mentionQuery(text: string, caret: number): { start: number; query: stri
   return { start: at, query };
 }
 
-function ChatComposer({
+export function ChatComposer({
   people,
   me,
   replyTo,
@@ -306,16 +306,23 @@ function ChatComposer({
   useEffect(() => {
     if (replyTo) area.current?.focus();
   }, [replyTo]);
+  // Where the caret goes after a mention is put in: set as soon as the new text is on screen,
+  // before the next key press (a later frame would move it back while someone types fast).
+  const pendingCaret = useRef<number | null>(null);
+  useLayoutEffect(() => {
+    const at = pendingCaret.current;
+    if (at === null) return;
+    pendingCaret.current = null;
+    area.current?.setSelectionRange(at, at);
+  }, [text]);
   const insertMention = (p: ChatPerson) => {
     if (!q) return;
     const next = `${text.slice(0, q.start)}@${p.name} ${text.slice(caret)}`;
     const at = q.start + p.name.length + 2;
+    pendingCaret.current = at;
     setText(next);
+    setCaret(at);
     setPick(0);
-    requestAnimationFrame(() => {
-      area.current?.setSelectionRange(at, at);
-      setCaret(at);
-    });
   };
   const send = () => {
     if (!text.trim()) return;
