@@ -38,15 +38,16 @@ test.describe('sessions', () => {
       await newSession(aarav, 'Slides', ['Meera']);
       await expect(aarav.page.getByTestId('session-title')).toHaveText(' / Slides');
       await expect(session(meera, 'Slides')).toBeVisible();
-      await expect(kabir.page.getByTestId('session-item')).toHaveCount(0); // only General: no list
+      // Kabir has General and the room's own session only
+      await expect(kabir.page.getByTestId('session-item')).toHaveCount(2);
 
-      // Aarav sends in Slides while Meera stays in General: she sees a badge and a tab count
+      // Aarav sends in Slides while Meera stays in the room's session: a badge and a tab count
       await editor(aarav).click();
       await aarav.page.keyboard.type('/short Three slide titles');
       await aarav.page.getByTestId('send-button').click();
       await expect(session(meera, 'Slides').getByTestId('session-unread')).toHaveText('2');
       await expect(meera.page).toHaveTitle(/^\(2\) Hackathon pitch/u);
-      await expect.poll(() => promptText(meera)).toBe(''); // General's prompt is its own
+      await expect.poll(() => promptText(meera)).toBe(''); // the room session's prompt is its own
 
       // she opens it: the answer is there, the badge and the count are gone
       await session(meera, 'Slides').getByRole('button').first().click();
@@ -72,7 +73,7 @@ test.describe('sessions', () => {
     }
   });
 
-  test('the host renames a session and takes someone out of it; then deletes it', async ({
+  test('the host renames a session and takes someone out of it; nothing is deleted', async ({
     browser,
   }) => {
     const aarav = await person(browser, 'Aarav');
@@ -95,15 +96,16 @@ test.describe('sessions', () => {
       await expect(dialog).toBeHidden();
 
       // Meera loses it at once and is back in General
-      await expect(meera.page.getByTestId('session-item')).toHaveCount(0);
-      await expect(meera.page.getByTestId('session-title')).toHaveCount(0);
+      await expect(meera.page.getByTestId('session-item')).toHaveCount(2);
+      await expect(meera.page.getByTestId('session-title')).toHaveText(' / General');
       await expect(session(aarav, 'Sources')).toBeVisible();
 
+      // sessions are never deleted (ADR-013)
       await session(aarav, 'Sources').hover();
       await aarav.page.getByRole('button', { name: 'Session actions for Sources' }).click();
-      await aarav.page.getByRole('menuitem', { name: 'Delete session…' }).click();
-      await aarav.page.getByTestId('confirm-delete-session').click();
-      await expect(aarav.page.getByTestId('session-item')).toHaveCount(1); // General only
+      await expect(aarav.page.getByRole('menuitem', { name: /Delete/u })).toHaveCount(0);
+      await aarav.page.keyboard.press('Escape');
+      await expect(aarav.page.getByTestId('session-item')).toHaveCount(3);
     } finally {
       await closeAll(people);
     }
@@ -156,11 +158,15 @@ test.describe('PDF export of a room with sessions', () => {
       expect(zip.suggestedFilename()).toMatch(/\.zip$/u);
       const z = await readFile(await zip.path());
       expect(z.subarray(0, 2).toString('latin1')).toBe('PK');
-      const names = z.toString('latin1').match(/hackathon-pitch-[a-z-]+-\d{4}-\d{2}-\d{2}\.pdf/gu);
+      const names = z
+        .toString('latin1')
+        .match(/hackathon-pitch(?:-[a-z-]+)?-\d{4}-\d{2}-\d{2}\.pdf/gu);
+      // General, the room's own session (named after the room) and Slides
       expect(new Set(names)).toEqual(
         new Set([
-          expect.stringMatching(/^hackathon-pitch-general-/u),
-          expect.stringMatching(/^hackathon-pitch-slides-/u),
+          expect.stringMatching(/^hackathon-pitch-general-\d/u),
+          expect.stringMatching(/^hackathon-pitch-\d/u),
+          expect.stringMatching(/^hackathon-pitch-slides-\d/u),
         ]),
       );
 

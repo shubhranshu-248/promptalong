@@ -41,7 +41,11 @@ export async function closeAll(people: Person[]): Promise<void> {
 }
 
 /** Creates a room from the lobby and returns its code. */
-export async function createRoom(p: Person, roomName = 'Hackathon pitch'): Promise<string> {
+export async function createRoom(
+  p: Person,
+  roomName = 'Hackathon pitch',
+  prompt = true,
+): Promise<string> {
   await p.page.goto('/new');
   await p.page.getByLabel('Room name').fill(roomName);
   await p.page.getByRole('button', { name: 'Create room' }).click();
@@ -50,15 +54,47 @@ export async function createRoom(p: Person, roomName = 'Hackathon pitch'): Promi
   await expect(share).toBeVisible(); // opens once after creating a room
   await share.getByRole('button', { name: 'Close' }).click();
   await expect(share).toBeHidden();
-  await expect(p.page.getByTestId('room-title')).toHaveText(roomName);
+  // a room opens in General, its chat (ADR-013); most tests work in the room's own session
+  await expect(p.page.getByTestId('room-title')).toContainText(roomName);
   const code = p.page.url().split('/r/')[1];
   if (!code) throw new Error('no room code');
+  if (prompt) await openRoomSession(p);
   return code;
 }
 
-export async function joinRoom(p: Person, code: string): Promise<void> {
+export async function joinRoom(p: Person, code: string, prompt = true): Promise<void> {
   await p.page.goto(`/r/${code}`);
+  await expect(p.page.getByTestId('session-list')).toBeVisible();
+  if (prompt) await openRoomSession(p);
+  else await expect(p.page.getByTestId('chat-input')).toBeVisible();
+}
+
+/** On narrow screens the session list is in a drawer. */
+async function openSidebarOnPhone(p: Person): Promise<void> {
+  if (await sessionItem(p, 'prompt').first().isVisible()) return;
+  const open = p.page.getByTestId('open-sidebar');
+  await expect(open).toBeVisible();
+  await open.click();
+}
+
+function sessionItem(p: Person, kind: 'chat' | 'prompt') {
+  return p.page.locator(
+    `[data-testid="session-item"][data-kind="${kind}"][data-default="true"] button`,
+  );
+}
+
+/** Opens the room's own session (the shared prompt everyone is in). */
+export async function openRoomSession(p: Person): Promise<void> {
+  await openSidebarOnPhone(p);
+  await sessionItem(p, 'prompt').first().click();
   await expect(p.page.getByTestId('prompt-editor')).toBeVisible();
+}
+
+/** Opens General, the room's chat. */
+export async function openGeneral(p: Person): Promise<void> {
+  await openSidebarOnPhone(p);
+  await sessionItem(p, 'chat').first().click();
+  await expect(p.page.getByTestId('chat-input')).toBeVisible();
 }
 
 export function editor(p: Person) {

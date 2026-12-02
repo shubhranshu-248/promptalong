@@ -85,9 +85,10 @@ test.describe('themes', () => {
       await aarav.page.getByTestId('search-input').fill('found pitch');
       const hit = aarav.page.getByTestId('search-hit');
       await expect(hit).toHaveCount(1);
-      await expect(hit).toContainText('General · T1 · prompt');
+      await expect(hit).toContainText('Hackathon pitch · T1 · prompt');
       await aarav.page.keyboard.press('Enter');
-      await expect(aarav.page.getByTestId('session-title')).toHaveText(' / General');
+      // the room's own session has the room's name: the title says it once
+      await expect(aarav.page.getByTestId('session-title')).toHaveCount(0);
       await expect(aarav.page.locator('.pa-found')).toBeVisible();
       await expect(aarav.page.getByTestId('turn-answer')).toHaveCount(1);
     } finally {

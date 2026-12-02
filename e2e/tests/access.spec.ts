@@ -36,7 +36,9 @@ test.describe('room access', () => {
       const screen = meera.page.getByTestId('room-not-found');
       await expect(screen).toBeVisible();
       await expect(screen.getByRole('heading')).toHaveText('No room with code ZZZ-ZZ9');
-      await expect(screen).toContainText('Rooms idle for 30 days are deleted.');
+      await expect(screen).toContainText(
+        'Rooms close after 5 days without use and are deleted 30 days later.',
+      );
       expect(await axe(meera.page)).toEqual([]);
       await screen.getByRole('link', { name: 'Enter another code' }).click();
       await expect(meera.page).toHaveURL(/\/new#join$/u);
@@ -86,7 +88,8 @@ test.describe('room access', () => {
       await aarav.page.getByRole('menuitem', { name: 'Unlock room' }).click();
       await expect(meera.page.getByTestId('locked-chip')).toHaveCount(0);
       await locked.getByRole('button', { name: 'Try again' }).click();
-      await expect(kabir.page.getByTestId('prompt-editor')).toBeVisible();
+      // a room opens in General, its chat
+      await expect(kabir.page.getByTestId('chat-input')).toBeVisible();
       await expect(aarav.page.getByTestId('people-list').getByText('Kabir')).toBeVisible();
     } finally {
       await closeAll(people);
@@ -144,7 +147,7 @@ test.describe('room access', () => {
       await expect(aarav.page.getByTestId('lock-button')).toHaveCount(0);
 
       await openRoomMenu(meera);
-      await meera.page.getByRole('menuitem', { name: 'Delete room for everyone…' }).click();
+      await meera.page.getByRole('menuitem', { name: 'Delete room now…' }).click();
       await meera.page.getByTestId('confirm-access').click();
       for (const p of people) {
         await expect(p.page.getByTestId('room-deleted').getByRole('heading')).toHaveText(
@@ -223,7 +226,7 @@ test.describe('room access', () => {
       await expect(leaver.page).not.toHaveURL(/\/r\//);
       await expect(host.page.getByTestId('people-list').locator('li')).toHaveCount(1);
       await late.page.getByTestId('room-full').getByRole('button', { name: 'Try again' }).click();
-      await expect(late.page.getByTestId('prompt-editor')).toBeVisible();
+      await expect(late.page.getByTestId('chat-input')).toBeVisible();
     } finally {
       await closeAll([host, leaver, late]);
     }

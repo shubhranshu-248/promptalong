@@ -37,6 +37,8 @@ export default defineConfig({
           {
             command: 'node scripts/dev-relay.mjs',
             cwd: ROOT,
+            // test_age_room lets the idle-room tests move a room's last use back
+            env: { RELAY_TEST: '1' },
             url: 'http://localhost:8787',
             reuseExistingServer: false,
             timeout: 30_000,

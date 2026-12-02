@@ -5,6 +5,7 @@ import {
   editor,
   focusEnd,
   joinRoom,
+  openRoomSession,
   person,
   promptText,
   type Person,
@@ -134,6 +135,7 @@ test.describe('send and shared stream', () => {
       await meera.page.getByRole('button', { name: 'Create room' }).click();
       await meera.page.waitForURL(/\/r\/[1-9A-Z]{6}$/u);
       await meera.page.getByRole('dialog').getByRole('button', { name: 'Close' }).click();
+      await openRoomSession(meera);
       const code = meera.page.url().split('/r/')[1] ?? '';
       await joinRoom(ishita, code);
       await writePrompt(ishita, '/short guest wrote this');
