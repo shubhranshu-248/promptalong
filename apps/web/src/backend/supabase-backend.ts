@@ -119,6 +119,10 @@ export class SupabaseBackend implements RoomBackend {
     return this.action('transfer_host', { p_room: roomId, p_uid: uid });
   }
 
+  endRoom(roomId: string): Promise<ActionResult> {
+    return this.action('end_room', { p_room: roomId });
+  }
+
   deleteRoom(roomId: string): Promise<ActionResult> {
     return this.action('delete_room', { p_room: roomId });
   }
@@ -162,10 +166,6 @@ export class SupabaseBackend implements RoomBackend {
       p_members: patch.members ?? null,
     });
     return res.offline ? { ok: false, reason: 'offline' } : readSessionResult(res.data);
-  }
-
-  deleteSession(sessionId: string): Promise<ActionResult> {
-    return this.action('delete_session', { p_session: sessionId });
   }
 
   async loadSessionSnapshot(sessionId: string): Promise<Uint8Array | null> {

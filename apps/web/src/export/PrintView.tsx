@@ -78,6 +78,19 @@ export function PrintView({ model, onDone }: { model: ExportModel; onDone: () =>
           {s.instructions ? (
             <p className="text-[12px] text-[#5c6170]">Session instructions: {s.instructions}</p>
           ) : null}
+          {s.turns.length === 0
+            ? s.messages.map((m, j) => (
+                <article key={`m${String(j)}`} className="pa-print-turn mt-3">
+                  <p className="text-[12px] font-semibold text-[#5c6170]">
+                    {m.author}
+                    {m.replyTo ? ` · reply to ${m.replyTo}` : ''} ·{' '}
+                    {new Date(m.at).toLocaleString()}
+                  </p>
+                  <p className="text-[14px] whitespace-pre-wrap">{m.text}</p>
+                  {m.reactions ? <p className="text-[11px] text-[#5c6170]">{m.reactions}</p> : null}
+                </article>
+              ))
+            : null}
           {s.turns.map((t) => (
             <article key={t.label} className="pa-print-turn mt-5">
               <p className="text-[12px] font-semibold text-[#5c6170]">

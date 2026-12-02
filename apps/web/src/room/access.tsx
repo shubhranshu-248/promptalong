@@ -79,7 +79,7 @@ export function RoomBlocked({
       return (
         <Blocked
           testId="room-full"
-          badge="8"
+          badge="16"
           title="This room is full"
           actions={
             <>
@@ -88,8 +88,15 @@ export function RoomBlocked({
             </>
           }
         >
-          {name ? `"${name}"` : 'This room'} already has 8 people, the most a room can hold. Ask
+          {name ? `"${name}"` : 'This room'} already has 16 people, the most a room can hold. Ask
           someone to leave, or start your own room.
+        </Blocked>
+      );
+    case 'ended':
+      return (
+        <Blocked testId="room-ended" badge="■" title="This room has ended" actions={start(true)}>
+          {name ? `"${name}"` : 'This room'} was ended by its host or closed after 5 days without
+          use. Only the people who were in it can still open it, read-only.
         </Blocked>
       );
     case 'removed':
@@ -172,8 +179,8 @@ export function RoomBlocked({
             </>
           }
         >
-          Check the code with your teammate - codes are 6 letters and numbers. Rooms idle for 30
-          days are deleted.
+          Check the code with your teammate - codes are 6 letters and numbers. Rooms close after 5
+          days without use and are deleted 30 days later.
         </Blocked>
       );
   }

@@ -1,10 +1,13 @@
 import {
   RoomSync,
   StreamCoordinator,
+  chatArray,
+  chatUnread,
   conversation,
   initSession,
   isSessionReady,
   listContext,
+  listMessages,
   listTurns,
   packState,
   readLock,
@@ -13,6 +16,7 @@ import {
   readSystemLine,
   turnLabels,
   unpackState,
+  type ChatMessageView,
   type ContextItemView,
   type LockHolder,
   type SyncState,
@@ -22,7 +26,7 @@ import {
 import { readModelChoice, type RoomModelChoice } from '@promptalong/providers';
 import { Awareness } from 'y-protocols/awareness';
 import * as Y from 'yjs';
-import type { ActionResult } from '../backend/types';
+import type { ActionResult, SessionKind } from '../backend/types';
 import {
   readActivity,
   readUser,
@@ -62,6 +66,10 @@ export interface SessionSnapshot {
   streaming: boolean;
   /** the shared prompt exists (the editor starts only then, so it never adds a second one) */
   promptReady: boolean;
+  /** the General chat's messages, oldest first (empty in a shared-prompt session) */
+  messages: ChatMessageView[];
+  /** unread messages that name this person (chat only) */
+  mentions: number;
 }
 
 export interface LocalStore {
@@ -88,8 +96,10 @@ export interface SessionConnDeps {
     quietMs?: number;
     maxWaitMs?: number;
   };
-  /** the room's first session also takes over a conversation saved in an older room copy */
+  /** the room's own session also takes over a conversation saved in an older room copy */
   isDefault: boolean;
+  /** 'chat' = General (messages only, no prompt) */
+  kind?: SessionKind;
   /** this page prepares the session's prompt when it has none (the host's page) */
   preparer: () => boolean;
   now?: () => number;
@@ -123,7 +133,7 @@ export class SessionConn {
   private started = false;
   private stopped = false;
   /** how many turns (and finished answers) this person has seen */
-  private seen = { turns: 0, done: 0 };
+  private seen = { turns: 0, done: 0, messages: 0 };
   private queued = false;
 
   constructor(deps: SessionConnDeps) {
@@ -158,7 +168,13 @@ export class SessionConn {
       unread: 0,
       streaming: false,
       promptReady: false,
+      messages: [],
+      mentions: 0,
     };
+  }
+
+  get kind(): SessionKind {
+    return this.deps.kind ?? 'prompt';
   }
 
   get pid(): string {
@@ -179,6 +195,7 @@ export class SessionConn {
     }
     this.doc.on('update', this.onDocUpdate);
     this.doc.getMap('turns').observeDeep(this.onTurns);
+    chatArray(this.doc).observeDeep(this.onTurns);
     this.doc.getMap('lock').observe(this.onNow);
     this.doc.getMap('settings').observe(this.onNow);
     this.doc.getMap('context').observeDeep(this.onNow);
@@ -214,6 +231,7 @@ export class SessionConn {
     if (this.saveLatest) clearTimeout(this.saveLatest);
     this.doc.off('update', this.onDocUpdate);
     this.doc.getMap('turns').unobserveDeep(this.onTurns);
+    chatArray(this.doc).unobserveDeep(this.onTurns);
     this.doc.getMap('lock').unobserve(this.onNow);
     this.doc.getMap('settings').unobserve(this.onNow);
     this.doc.getMap('context').unobserveDeep(this.onNow);
@@ -293,8 +311,12 @@ export class SessionConn {
   /** Everything here now counts as read. */
   markSeen(): void {
     const turns = listTurns(this.doc);
-    this.seen = { turns: turns.length, done: turns.filter((t) => t.status !== 'streaming').length };
-    this.patch({ unread: 0 });
+    this.seen = {
+      turns: turns.length,
+      done: turns.filter((t) => t.status !== 'streaming').length,
+      messages: chatArray(this.doc).length,
+    };
+    this.patch({ unread: 0, mentions: 0 });
   }
 
   private markSeenIfVisible(): void {
@@ -349,6 +371,8 @@ export class SessionConn {
    * short wait (time for a copy from someone else to arrive).
    */
   private ensurePrompt(): void {
+    // General has no prompt
+    if (this.kind === 'chat') return;
     if (this.stopped || !this.loaded || isSessionReady(this.doc)) return;
     if (this.deps.preparer()) {
       initSession(this.doc, (this.deps.now ?? Date.now)());
@@ -479,9 +503,15 @@ export class SessionConn {
       }));
     const turns = listTurns(this.doc);
     const done = turns.filter((t) => t.status !== 'streaming').length;
+    const messages = this.kind === 'chat' ? listMessages(this.doc) : [];
+    const chat = this.visible
+      ? { unread: 0, mentions: 0 }
+      : chatUnread(messages, this.deps.pid, this.seen.messages);
     const unread = this.visible
       ? 0
-      : Math.max(0, turns.length - this.seen.turns) + Math.max(0, done - this.seen.done);
+      : Math.max(0, turns.length - this.seen.turns) +
+        Math.max(0, done - this.seen.done) +
+        chat.unread;
     const own = readRoomModel(this.doc);
     this.patch({
       state: this.sync.state,
@@ -497,6 +527,8 @@ export class SessionConn {
       unread,
       streaming: turns.some((t) => t.status === 'streaming'),
       promptReady: isSessionReady(this.doc),
+      messages,
+      mentions: chat.mentions,
     });
   }
 

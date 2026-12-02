@@ -72,6 +72,10 @@ export class RelayBackend implements RoomBackend {
     return this.action('transfer_host', { room: roomId, target: uid });
   }
 
+  endRoom(roomId: string): Promise<ActionResult> {
+    return this.action('end_room', { room: roomId });
+  }
+
   deleteRoom(roomId: string): Promise<ActionResult> {
     return this.action('delete_room', { room: roomId });
   }
@@ -109,10 +113,6 @@ export class RelayBackend implements RoomBackend {
       members: patch.members ?? null,
     });
     return res === null ? { ok: false, reason: 'offline' } : readSessionResult(res);
-  }
-
-  deleteSession(sessionId: string): Promise<ActionResult> {
-    return this.action('delete_session', { session: sessionId });
   }
 
   async loadSessionSnapshot(sessionId: string): Promise<Uint8Array | null> {

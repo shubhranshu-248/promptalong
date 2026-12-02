@@ -1,10 +1,12 @@
 import { MemoryHub, type Transport } from '@promptalong/core';
 import type {
+  ActionFailure,
   ActionResult,
   JoinResult,
   RoomBackend,
   RoomInfo,
   SessionInfo,
+  SessionKind,
   SessionResult,
   SessionsResult,
   TouchResult,
@@ -14,6 +16,10 @@ export const ROOM_SIZE = 16;
 /** people listed in one session (at most ROOM_SIZE of them are in the room at once) */
 export const SESSION_SIZE = 64;
 export const SESSIONS_PER_ROOM = 24;
+/** the host may be away this long before the next person takes over (ADR-013) */
+export const HOST_AWAY_MS = 60_000;
+/** a room nobody used this long closes */
+export const IDLE_MS = 5 * 24 * 3600 * 1000;
 
 interface StoredSession {
   info: SessionInfo;
@@ -24,6 +30,9 @@ interface StoredSession {
 interface Seat {
   slot: number;
   removed: boolean;
+  left: boolean;
+  joinedAt: number;
+  lastSeen: number;
 }
 
 interface StoredRoom {
@@ -38,6 +47,8 @@ interface StoredRoom {
 export class MemoryServer {
   readonly rooms = new Map<string, StoredRoom>();
   online = true;
+  /** the server's clock (tests move it forward) */
+  now: () => number = () => Date.now();
   private next = 1;
   /** one in-page channel per session (the room's own channel is `hub`) */
   private readonly sessionHubs = new Map<string, MemoryHub>();
@@ -72,6 +83,50 @@ export class MemoryServer {
   newId(): string {
     return `room-${String(this.next++)}`;
   }
+
+  /** Closes a room nobody used for IDLE_MS; true when it is closed. */
+  closeIfIdle(room: StoredRoom): boolean {
+    const last = room.info.lastActiveAt ?? this.now();
+    if (room.info.closedAt === null && this.now() - last > IDLE_MS) {
+      room.info.closedAt = last + IDLE_MS;
+      room.info.closedReason = 'idle';
+      room.info.sessionsRev += 1;
+    }
+    return room.info.closedAt !== null;
+  }
+
+  /** Both default sessions exist and have this person; true when something changed. */
+  ensureDefaults(room: StoredRoom, uid: string): boolean {
+    let changed = false;
+    const list = [...room.sessions.values()];
+    const make = (kind: SessionKind, name: string): StoredSession => {
+      const info: SessionInfo = {
+        id: `${room.info.id}-${kind === 'chat' ? 'general' : 'room'}`,
+        roomId: room.info.id,
+        name,
+        isDefault: true,
+        kind,
+        members: [],
+        createdAt: new Date(this.now()).toISOString(),
+      };
+      const stored = { info, snapshot: null, saves: [] };
+      room.sessions.set(info.id, stored);
+      changed = true;
+      return stored;
+    };
+    const chat =
+      list.find((x) => x.info.isDefault && x.info.kind === 'chat') ?? make('chat', 'General');
+    const own =
+      list.find((x) => x.info.isDefault && x.info.kind === 'prompt') ??
+      make('prompt', room.info.name.trim().slice(0, 40) || 'Untitled room');
+    for (const x of [chat, own]) {
+      if (!x.info.members.includes(uid)) {
+        x.info.members = [...x.info.members, uid];
+        changed = true;
+      }
+    }
+    return changed;
+  }
 }
 
 /** The room rules of the database, in memory, for unit tests of the app's side. */
@@ -98,6 +153,7 @@ export class MemoryBackend implements RoomBackend {
           : { ok: false, reason: 'code-taken' },
       );
     }
+    const now = this.world.now();
     const info: RoomInfo = {
       id: this.world.newId(),
       code: input.code,
@@ -105,22 +161,22 @@ export class MemoryBackend implements RoomBackend {
       hostUid: this.me,
       locked: false,
       sessionsRev: 0,
+      lastActiveAt: now,
+      closedAt: null,
+      closedReason: null,
+      autoHostFrom: null,
     };
-    const general: SessionInfo = {
-      id: `${info.id}-general`,
-      roomId: info.id,
-      name: 'General',
-      isDefault: true,
-      members: [this.me],
-      createdAt: new Date().toISOString(),
-    };
-    this.world.rooms.set(info.id, {
+    const room: StoredRoom = {
       info,
-      seats: new Map([[this.me, { slot: 1, removed: false }]]),
+      seats: new Map([
+        [this.me, { slot: 1, removed: false, left: false, joinedAt: now, lastSeen: now }],
+      ]),
       snapshot: null,
       saves: [],
-      sessions: new Map([[general.id, { info: general, snapshot: null, saves: [] }]]),
-    });
+      sessions: new Map(),
+    };
+    this.world.rooms.set(info.id, room);
+    this.world.ensureDefaults(room, this.me);
     return Promise.resolve({ ok: true, room: { ...info }, uid: this.me, slot: 1 });
   }
 
@@ -128,26 +184,34 @@ export class MemoryBackend implements RoomBackend {
     if (!this.world.online) return Promise.resolve({ ok: false, reason: 'offline' });
     const room = this.world.byCode(code);
     if (!room) return Promise.resolve({ ok: false, reason: 'not-found' });
+    this.world.closeIfIdle(room);
     const seat = room.seats.get(this.me);
     if (seat?.removed)
       return Promise.resolve({ ok: false, reason: 'removed', name: room.info.name });
+    if (!seat && room.info.closedAt !== null) {
+      return Promise.resolve({ ok: false, reason: 'ended', name: room.info.name });
+    }
     if (!seat && room.info.locked) {
       return Promise.resolve({ ok: false, reason: 'locked', name: room.info.name });
     }
     if (!seat && room.seats.size >= ROOM_SIZE) {
       return Promise.resolve({ ok: false, reason: 'full', name: room.info.name });
     }
+    const now = this.world.now();
     const slot = seat?.slot ?? room.seats.size + 1;
-    room.seats.set(this.me, { slot, removed: false });
-    if (!seat) {
-      // a first visit: a place in the room's first session while it has room
-      const general = [...room.sessions.values()].find((s) => s.info.isDefault);
-      if (general && general.info.members.length < SESSION_SIZE) {
-        general.info.members = [...general.info.members, this.me];
-        room.info.sessionsRev += 1;
-      }
-    }
-    return Promise.resolve({ ok: true, room: { ...room.info }, uid: this.me, slot });
+    room.seats.set(this.me, {
+      slot,
+      removed: false,
+      left: false,
+      joinedAt: seat?.joinedAt ?? now,
+      lastSeen: now,
+    });
+    if (this.world.ensureDefaults(room, this.me)) room.info.sessionsRev += 1;
+    this.giveHostBack(room);
+    // the answer says when the room was last used before this visit
+    const answer = { ...room.info };
+    if (room.info.closedAt === null) room.info.lastActiveAt = now;
+    return Promise.resolve({ ok: true, room: answer, uid: this.me, slot });
   }
 
   touch(roomId: string): Promise<TouchResult> {
@@ -157,17 +221,50 @@ export class MemoryBackend implements RoomBackend {
     const seat = room?.seats.get(this.me);
     if (!room || !seat) return Promise.resolve({ ok: false, reason: 'not-member' });
     if (seat.removed) return Promise.resolve({ ok: false, reason: 'removed' });
+    const now = this.world.now();
+    seat.lastSeen = now;
+    seat.left = false;
+    if (!this.world.closeIfIdle(room)) {
+      this.giveHostBack(room);
+      const host = room.seats.get(room.info.hostUid);
+      const hostHere = host && !host.removed && now - host.lastSeen < HOST_AWAY_MS;
+      if (room.info.hostUid !== this.me && !hostHere) {
+        const next = [...room.seats.entries()]
+          .filter(
+            ([uid, s]) =>
+              uid !== room.info.hostUid && !s.removed && !s.left && now - s.lastSeen < HOST_AWAY_MS,
+          )
+          .sort(([ua, a], [ub, b]) => a.joinedAt - b.joinedAt || (ua < ub ? -1 : 1))[0];
+        if (next?.[0] === this.me) {
+          room.info.autoHostFrom ??= room.info.hostUid;
+          room.info.hostUid = this.me;
+          room.info.sessionsRev += 1;
+        }
+      }
+      room.info.lastActiveAt = now;
+    }
     return Promise.resolve({ ok: true, room: { ...room.info } });
+  }
+
+  private giveHostBack(room: StoredRoom): void {
+    if (room.info.autoHostFrom !== this.me || room.info.hostUid === this.me) return;
+    room.info.hostUid = this.me;
+    room.info.autoHostFrom = null;
+    room.info.sessionsRev += 1;
   }
 
   leave(roomId: string, state?: Uint8Array): void {
     // seats are kept: a person who left may come back
     if (state) void this.saveSnapshot(roomId, state);
+    const seat = this.world.rooms.get(roomId)?.seats.get(this.me);
+    if (seat && !seat.removed) seat.left = true;
   }
 
   setLocked(roomId: string, locked: boolean): Promise<ActionResult> {
     return this.asHost(roomId, (room) => {
+      if (this.world.closeIfIdle(room)) return 'closed';
       room.info.locked = locked;
+      return null;
     });
   }
 
@@ -179,19 +276,36 @@ export class MemoryBackend implements RoomBackend {
         s.info.members = s.info.members.filter((m) => m !== uid);
       }
       room.info.sessionsRev += 1;
+      return null;
     });
   }
 
   transferHost(roomId: string, uid: string): Promise<ActionResult> {
     return this.asHost(roomId, (room) => {
+      const seat = room.seats.get(uid);
+      if (uid === this.me || !seat || seat.removed || seat.left) return 'not-member';
       room.info.hostUid = uid;
+      room.info.autoHostFrom = null;
       room.info.sessionsRev += 1;
+      return null;
+    });
+  }
+
+  endRoom(roomId: string): Promise<ActionResult> {
+    return this.asHost(roomId, (room) => {
+      if (room.info.closedAt === null) {
+        room.info.closedAt = this.world.now();
+        room.info.closedReason = 'ended';
+        room.info.sessionsRev += 1;
+      }
+      return null;
     });
   }
 
   deleteRoom(roomId: string): Promise<ActionResult> {
     return this.asHost(roomId, () => {
       this.world.rooms.delete(roomId);
+      return null;
     });
   }
 
@@ -205,6 +319,7 @@ export class MemoryBackend implements RoomBackend {
     const room = this.world.rooms.get(roomId);
     const seat = room?.seats.get(this.me);
     if (!room || !seat || seat.removed) return Promise.resolve({ ok: false, reason: 'not-member' });
+    if (this.world.closeIfIdle(room)) return Promise.resolve({ ok: false, reason: 'closed' });
     room.snapshot = state;
     room.saves.push({ by: this.me, bytes: state.length });
     return Promise.resolve({ ok: true });
@@ -249,7 +364,8 @@ export class MemoryBackend implements RoomBackend {
     if (!this.world.online) return Promise.resolve({ ok: false, reason: 'offline' });
     const room = this.world.rooms.get(roomId);
     if (room?.info.hostUid !== this.me) return Promise.resolve({ ok: false, reason: 'not-host' });
-    if (room.sessions.size >= SESSIONS_PER_ROOM) {
+    if (this.world.closeIfIdle(room)) return Promise.resolve({ ok: false, reason: 'closed' });
+    if ([...room.sessions.values()].filter((s) => !s.info.isDefault).length >= SESSIONS_PER_ROOM) {
       return Promise.resolve({ ok: false, reason: 'too-many' });
     }
     const clean = name.trim().slice(0, 40);
@@ -261,6 +377,7 @@ export class MemoryBackend implements RoomBackend {
       roomId,
       name: clean,
       isDefault: false,
+      kind: 'prompt',
       members: [...members],
       createdAt: new Date().toISOString(),
     };
@@ -279,6 +396,11 @@ export class MemoryBackend implements RoomBackend {
       return Promise.resolve({ ok: false, reason: 'not-host' });
     }
     const { room, session } = found;
+    if (this.world.closeIfIdle(room)) return Promise.resolve({ ok: false, reason: 'closed' });
+    const fixedName = session.info.isDefault && session.info.kind === 'chat';
+    if ((patch.name !== undefined && fixedName) || (patch.members && session.info.isDefault)) {
+      return Promise.resolve({ ok: false, reason: 'invalid' });
+    }
     const name = patch.name === undefined ? session.info.name : patch.name.trim().slice(0, 40);
     if (!name || (patch.members && !this.validMembers(room, patch.members))) {
       return Promise.resolve({ ok: false, reason: 'invalid' });
@@ -290,18 +412,6 @@ export class MemoryBackend implements RoomBackend {
       ok: true,
       session: { ...session.info, members: [...session.info.members] },
     });
-  }
-
-  deleteSession(sessionId: string): Promise<ActionResult> {
-    if (!this.world.online) return Promise.resolve({ ok: false, reason: 'offline' });
-    const found = this.world.sessionById(sessionId);
-    if (found?.room.info.hostUid !== this.me) {
-      return Promise.resolve({ ok: false, reason: 'not-host' });
-    }
-    if (found.session.info.isDefault) return Promise.resolve({ ok: false, reason: 'invalid' });
-    found.room.sessions.delete(sessionId);
-    found.room.info.sessionsRev += 1;
-    return Promise.resolve({ ok: true });
   }
 
   loadSessionSnapshot(sessionId: string): Promise<Uint8Array | null> {
@@ -317,6 +427,7 @@ export class MemoryBackend implements RoomBackend {
     if (!found || !this.canSee(found.room, found.session)) {
       return Promise.resolve({ ok: false, reason: 'not-member' });
     }
+    if (this.world.closeIfIdle(found.room)) return Promise.resolve({ ok: false, reason: 'closed' });
     found.session.snapshot = state;
     found.session.saves.push({ by: this.me, bytes: state.length });
     return Promise.resolve({ ok: true });
@@ -330,11 +441,14 @@ export class MemoryBackend implements RoomBackend {
     return this.world.sessionHub(sessionId).createTransport();
   }
 
-  private asHost(roomId: string, change: (room: StoredRoom) => void): Promise<ActionResult> {
+  private asHost(
+    roomId: string,
+    change: (room: StoredRoom) => ActionFailure | null,
+  ): Promise<ActionResult> {
     if (!this.world.online) return Promise.resolve({ ok: false, reason: 'offline' });
     const room = this.world.rooms.get(roomId);
     if (room?.info.hostUid !== this.me) return Promise.resolve({ ok: false, reason: 'not-host' });
-    change(room);
-    return Promise.resolve({ ok: true });
+    const failure = change(room);
+    return Promise.resolve(failure ? { ok: false, reason: failure } : { ok: true });
   }
 }

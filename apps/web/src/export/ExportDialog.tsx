@@ -72,7 +72,16 @@ export default function ExportDialog({
           const c = session.conn(s.id);
           return c ? [{ name: s.name, doc: c.doc }] : [];
         })
-      : [{ name: several ? (current?.name ?? 'Session') : null, doc: conn.doc }];
+      : [
+          {
+            // the room's own session alone reads as the room's conversation (as before sessions)
+            name:
+              several && !(current?.isDefault === true && current.kind === 'prompt')
+                ? (current?.name ?? 'Session')
+                : null,
+            doc: conn.doc,
+          },
+        ];
     return { room: session.doc, sessions };
   };
   // made while the dialog is open, from the room as it is now
@@ -81,10 +90,12 @@ export default function ExportDialog({
       ? exportJson(sourceOf(), options)
       : exportMarkdown(sourceOf(), options)
     : '';
+  const roomName = snap.settings?.name ?? 'room';
+  // (the room's own session carries the room's name: not twice)
   const base =
-    range === 'session' && several && current
-      ? `${snap.settings?.name ?? 'room'} ${current.name}`
-      : (snap.settings?.name ?? 'room');
+    range === 'session' && several && current && current.name !== roomName
+      ? `${roomName} ${current.name}`
+      : roomName;
   const fileName = exportFileName(
     base,
     exportedAt,
@@ -117,7 +128,11 @@ export default function ExportDialog({
         const used = new Set<string>();
         const entries: Record<string, Uint8Array> = {};
         for (const f of files) {
-          let name = exportFileName(`${model.roomName} ${f.name}`, exportedAt, 'pdf');
+          let name = exportFileName(
+            f.name === model.roomName ? f.name : `${model.roomName} ${f.name}`,
+            exportedAt,
+            'pdf',
+          );
           for (let n = 2; used.has(name); n++)
             name = name.replace(/(-\d+)?\.pdf$/u, `-${String(n)}.pdf`);
           used.add(name);
