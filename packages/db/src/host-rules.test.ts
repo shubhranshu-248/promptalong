@@ -108,17 +108,15 @@ describe('host rules', () => {
 
   it('the host who dropped out gets host back when they return (heartbeat or join)', async () => {
     const { host, room, people } = await roomWith(2);
-    const [a] = people as [string];
+    const [a, b] = people as [string, string];
     await away(host, room.id, 61);
     await db.call(a, 'touch_room', room.id);
     expect(await hostOf(room.id)).toEqual({ host_uid: a, auto_host_from: host });
     // the new host drops out too: the original host is still the one who gets it back
     await away(a, room.id, 61);
-    await db.admin('update public.room_members set last_seen_at = now() where uid = $1', [
-      people[1],
-    ]);
-    await db.call(people[1], 'touch_room', room.id);
-    expect(await hostOf(room.id)).toEqual({ host_uid: people[1], auto_host_from: host });
+    await db.admin('update public.room_members set last_seen_at = now() where uid = $1', [b]);
+    await db.call(b, 'touch_room', room.id);
+    expect(await hostOf(room.id)).toEqual({ host_uid: b, auto_host_from: host });
     expect(await db.call(host, 'join_room', room.code, 'Host')).toMatchObject({
       ok: true,
       room: { host_uid: host, auto_host_from: null },
