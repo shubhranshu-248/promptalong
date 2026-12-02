@@ -9,12 +9,18 @@
 //     transfer_host, delete_room, save_snapshot, load_snapshot, and the sessions of
 //     supabase/migrations/20261127090000_sessions.sql: list_sessions, create_session,
 //     update_session, delete_session, save_session_snapshot, load_session_snapshot
-//   * a channel per session (`?room=session:{id}`): members and the host only
+//   * the General chat and host rules of 20261202090000_general_chat_and_host_rules.sql: two
+//     default sessions (General chat + the room's own session), no deletes, end_room, rooms
+//     closing after RELAY_IDLE_MS without use, host passing on after RELAY_HOST_AWAY_MS
+//   * a channel per session (`?room=session:{id}`): members and the host only; nothing is
+//     passed on in a closed room
 // The caller's browser id (`uid` in the body) stands in for a signed-in user. Everything is
 // forgotten when the relay stops.
 //
 //   node scripts/dev-relay.mjs            (port 8787, or RELAY_PORT)
 //   RELAY_RATE_LIMITS=1                   also enforce 5 rooms / 30 join attempts per hour
+//   RELAY_HOST_AWAY_MS / RELAY_IDLE_MS    shorter host-away and idle times (tests)
+//   RELAY_TEST=1                          POST /api/test_age_room moves a room's last use back
 import { randomUUID } from 'node:crypto';
 import { createServer } from 'node:http';
 import { WebSocketServer } from 'ws';
@@ -25,13 +31,17 @@ const MAX_PAYLOAD = 512 * 1024;
 const MAX_BODY = 12 * 1024 * 1024;
 const MAX_SNAPSHOT = 8 * 1024 * 1024;
 const ACTIVE_MS = 90_000;
+const HOST_AWAY_MS = Number(process.env.RELAY_HOST_AWAY_MS ?? 60_000);
+const IDLE_MS = Number(process.env.RELAY_IDLE_MS ?? 5 * 24 * 3600 * 1000);
+const KEEP_CLOSED_MS = 30 * 24 * 3600 * 1000;
+const TEST = process.env.RELAY_TEST === '1';
 const CODE_RE = /^[1-9A-HJKMNP-TV-Z]{6}$/u;
 const UID_RE = /^[A-Za-z0-9-]{8,64}$/u;
 
 /**
- * @typedef {{ uid: string, slot: number, displayName: string, lastSeen: number, left: boolean, removed: boolean }} Member
- * @typedef {{ id: string, roomId: string, name: string, isDefault: boolean, createdAt: string, members: string[], snapshot: string | null }} Session
- * @typedef {{ id: string, code: string, name: string, hostUid: string, locked: boolean, members: Map<string, Member>, snapshot: string | null, sessionsRev: number }} Room
+ * @typedef {{ uid: string, slot: number, displayName: string, lastSeen: number, left: boolean, removed: boolean, joinedAt: number }} Member
+ * @typedef {{ id: string, roomId: string, name: string, isDefault: boolean, kind: 'chat' | 'prompt', createdAt: string, members: string[], snapshot: string | null }} Session
+ * @typedef {{ id: string, code: string, name: string, hostUid: string, locked: boolean, members: Map<string, Member>, snapshot: string | null, sessionsRev: number, lastActive: number, closedAt: number | null, closedReason: 'ended' | 'idle' | null, autoHostFrom: string | null }} Room
  */
 const ROOM_SIZE = 16;
 const SESSION_SIZE = 64;
@@ -56,12 +66,17 @@ const roomJson = (r) => ({
   host_uid: r.hostUid,
   locked: r.locked,
   sessions_rev: r.sessionsRev,
+  last_active_at: new Date(r.lastActive).toISOString(),
+  closed_at: r.closedAt === null ? null : new Date(r.closedAt).toISOString(),
+  closed_reason: r.closedReason,
+  auto_host_from: r.autoHostFrom,
 });
 const sessionJson = (x) => ({
   id: x.id,
   room_id: x.roomId,
   name: x.name,
   is_default: x.isDefault,
+  kind: x.kind,
   created_at: x.createdAt,
   members: [...x.members],
 });
@@ -81,14 +96,15 @@ function validMembers(room, members) {
     return seat && !seat.removed;
   });
 }
-function newSession(room, name, members, isDefault) {
+function newSession(room, name, members, isDefault, kind = 'prompt') {
   /** @type {Session} */
   const x = {
     id: randomUUID(),
     roomId: room.id,
     name,
     isDefault,
-    createdAt: new Date().toISOString(),
+    kind,
+    createdAt: new Date(Date.now() + (kind === 'prompt' && isDefault ? 1 : 0)).toISOString(),
     members: [...members],
     snapshot: null,
   };
@@ -105,6 +121,47 @@ const cleanLine = (text, max) =>
     .slice(0, max)
     .trim();
 const seated = (m) => !m.removed && !m.left;
+
+/** Closes a room nobody used for IDLE_MS; true when it is closed. */
+function closeIfIdle(room) {
+  if (room.closedAt === null && Date.now() - room.lastActive > IDLE_MS) {
+    room.closedAt = room.lastActive + IDLE_MS;
+    room.closedReason = 'idle';
+    room.sessionsRev += 1;
+  }
+  return room.closedAt !== null;
+}
+const used = (room) => {
+  if (room.closedAt === null) room.lastActive = Date.now();
+};
+/** both default sessions exist and have this person; true when something changed */
+function ensureDefaults(room, uid) {
+  let changed = false;
+  const list = roomSessions(room.id);
+  let chat = list.find((x) => x.isDefault && x.kind === 'chat');
+  let own = list.find((x) => x.isDefault && x.kind === 'prompt');
+  if (!chat) {
+    chat = newSession(room, 'General', [], true, 'chat');
+    changed = true;
+  }
+  if (!own) {
+    own = newSession(room, cleanLine(room.name, 40) || 'Untitled room', [], true, 'prompt');
+    changed = true;
+  }
+  for (const x of [chat, own]) {
+    if (!x.members.includes(uid)) {
+      x.members.push(uid);
+      changed = true;
+    }
+  }
+  return changed;
+}
+function giveHostBack(room, uid) {
+  if (room.autoHostFrom !== uid || room.hostUid === uid) return;
+  room.hostUid = uid;
+  room.autoHostFrom = null;
+  room.sessionsRev += 1;
+}
 const active = (m, now) => seated(m) && now - m.lastSeen < ACTIVE_MS;
 
 function rateLimited(uid, kind, max) {
@@ -148,6 +205,10 @@ const api = {
       members: new Map(),
       snapshot: null,
       sessionsRev: 0,
+      lastActive: Date.now(),
+      closedAt: null,
+      closedReason: null,
+      autoHostFrom: null,
     };
     room.members.set(uid, {
       uid,
@@ -156,10 +217,11 @@ const api = {
       lastSeen: Date.now(),
       left: false,
       removed: false,
+      joinedAt: Date.now(),
     });
     rooms.set(room.id, room);
     codes.set(code, room.id);
-    newSession(room, 'General', [uid], true);
+    ensureDefaults(room, uid);
     return { ok: true, room: roomJson(room), slot: 1, uid };
   },
 
@@ -168,12 +230,14 @@ const api = {
     if (typeof code !== 'string' || !CODE_RE.test(code) || !display) return fail('invalid');
     const room = rooms.get(codes.get(code) ?? '');
     if (!room) return rateLimited(uid, 'join', 30) ? fail('rate_limited') : fail('not_found');
+    closeIfIdle(room);
     const member = room.members.get(uid);
     if (member?.removed) return fail('removed', { name: room.name });
     const now = Date.now();
     const others = [...room.members.values()].filter((m) => m.uid !== uid && active(m, now));
     if (!member) {
       if (rateLimited(uid, 'join', 30)) return fail('rate_limited');
+      if (room.closedAt !== null) return fail('ended', { name: room.name });
       if (room.locked) return fail('locked', { name: room.name });
     }
     if (others.length >= ROOM_SIZE) return fail('full', { name: room.name });
@@ -187,16 +251,14 @@ const api = {
       lastSeen: now,
       left: false,
       removed: false,
+      joinedAt: member?.joinedAt ?? now,
     });
-    if (!member) {
-      // a first join also adds the person to the default session, if it has room
-      const general = roomSessions(room.id).find((x) => x.isDefault);
-      if (general && general.members.length < SESSION_SIZE && !general.members.includes(uid)) {
-        general.members.push(uid);
-        room.sessionsRev += 1;
-      }
-    }
-    return { ok: true, room: roomJson(room), slot, uid };
+    if (ensureDefaults(room, uid)) room.sessionsRev += 1;
+    giveHostBack(room, uid);
+    // the answer says when the room was last used before this visit
+    const answer = roomJson(room);
+    used(room);
+    return { ok: true, room: answer, slot, uid };
   },
 
   touch_room({ uid, room: id }) {
@@ -204,8 +266,25 @@ const api = {
     const member = room?.members.get(uid);
     if (!room || !member) return fail('not_member');
     if (member.removed) return fail('removed');
-    member.lastSeen = Date.now();
+    const now = Date.now();
+    member.lastSeen = now;
     member.left = false;
+    if (!closeIfIdle(room)) {
+      giveHostBack(room, uid);
+      const host = room.members.get(room.hostUid);
+      const hostHere = host && !host.removed && now - host.lastSeen < HOST_AWAY_MS;
+      if (room.hostUid !== uid && !hostHere) {
+        const next = [...room.members.values()]
+          .filter((m) => m.uid !== room.hostUid && seated(m) && now - m.lastSeen < HOST_AWAY_MS)
+          .sort((a, b) => a.joinedAt - b.joinedAt || (a.uid < b.uid ? -1 : 1))[0];
+        if (next?.uid === uid) {
+          room.autoHostFrom ??= room.hostUid;
+          room.hostUid = uid;
+          room.sessionsRev += 1;
+        }
+      }
+      used(room);
+    }
     return { ok: true, room: roomJson(room) };
   },
 
@@ -220,6 +299,7 @@ const api = {
   set_room_locked({ uid, room: id, locked }) {
     const room = rooms.get(id);
     if (room?.hostUid !== uid) return fail('not_host');
+    if (closeIfIdle(room)) return fail('closed');
     room.locked = locked === true;
     return { ok: true, locked: room.locked };
   },
@@ -240,9 +320,31 @@ const api = {
     const room = rooms.get(id);
     if (room?.hostUid !== uid) return fail('not_host');
     const member = room.members.get(target);
-    if (!member || !seated(member)) return fail('not_member');
+    if (target === uid || !member || !seated(member)) return fail('not_member');
     room.hostUid = target;
+    room.autoHostFrom = null;
+    room.sessionsRev += 1;
     return { ok: true, host_uid: target };
+  },
+
+  end_room({ uid, room: id }) {
+    const room = rooms.get(id);
+    const me = room?.members.get(uid);
+    if (!room || room.hostUid !== uid || !me || !seated(me)) return fail('not_host');
+    if (room.closedAt === null) {
+      room.closedAt = Date.now();
+      room.closedReason = 'ended';
+      room.sessionsRev += 1;
+    }
+    return { ok: true, room: roomJson(room) };
+  },
+
+  /** tests only (RELAY_TEST=1): the room (id or code) was last used `ms` ago */
+  test_age_room({ room: id, code, ms }) {
+    const room = rooms.get(id ?? codes.get(code) ?? '');
+    if (!TEST || !room) return fail('invalid');
+    room.lastActive = Date.now() - Number(ms);
+    return { ok: true };
   },
 
   delete_room({ uid, room: id }) {
@@ -266,7 +368,9 @@ const api = {
       .filter((x) => canUseSession(uid, x))
       .sort(
         (a, b) =>
-          Number(b.isDefault) - Number(a.isDefault) || a.createdAt.localeCompare(b.createdAt),
+          Number(b.isDefault) - Number(a.isDefault) ||
+          Number(b.kind === 'chat') - Number(a.kind === 'chat') ||
+          a.createdAt.localeCompare(b.createdAt),
       );
     return { ok: true, rev: room.sessionsRev, sessions: list.map(sessionJson) };
   },
@@ -275,9 +379,13 @@ const api = {
     const room = rooms.get(id);
     const me = room?.members.get(uid);
     if (!room || room.hostUid !== uid || !me || !seated(me)) return fail('not_host');
+    if (closeIfIdle(room)) return fail('closed');
     const clean = cleanLine(name, 40);
     if (!clean || !validMembers(room, members)) return fail('invalid');
-    if (roomSessions(id).length >= SESSIONS_PER_ROOM) return fail('too_many');
+    if (roomSessions(id).filter((x) => !x.isDefault).length >= SESSIONS_PER_ROOM) {
+      return fail('too_many');
+    }
+    used(room);
     return { ok: true, session: sessionJson(newSession(room, clean, members, false)) };
   },
 
@@ -285,6 +393,13 @@ const api = {
     const x = sessions.get(sid);
     const room = rooms.get(x?.roomId ?? '');
     if (!x || !room || room.hostUid !== uid) return fail('not_host');
+    if (closeIfIdle(room)) return fail('closed');
+    const renaming = name !== null && name !== undefined;
+    const moving = members !== null && members !== undefined;
+    // General keeps its name; the two default sessions always have everyone
+    if ((renaming && x.isDefault && x.kind === 'chat') || (moving && x.isDefault)) {
+      return fail('invalid');
+    }
     if (name !== null && name !== undefined) {
       const clean = cleanLine(name, 40);
       if (!clean) return fail('invalid');
@@ -304,25 +419,25 @@ const api = {
     return { ok: true, session: sessionJson(x) };
   },
 
+  // sessions are never deleted (ADR-013)
   delete_session({ uid, session: sid }) {
     const x = sessions.get(sid);
     const room = rooms.get(x?.roomId ?? '');
     if (!x || !room || room.hostUid !== uid) return fail('not_host');
-    if (x.isDefault) return fail('invalid');
-    sessions.delete(sid);
-    room.sessionsRev += 1;
-    kick(`session:${sid}`, null);
-    return { ok: true };
+    return fail('invalid');
   },
 
   save_session_snapshot({ uid, session: sid, state }) {
     const x = sessions.get(sid);
     if (!x || !canUseSession(uid, x)) return fail('not_member');
+    const room = rooms.get(x.roomId);
+    if (!room || closeIfIdle(room)) return fail('closed');
     if (typeof state !== 'string' || state.length === 0 || !/^[A-Za-z0-9+/]+=*$/u.test(state)) {
       return fail('invalid');
     }
     if (Math.floor((state.length * 3) / 4) > MAX_SNAPSHOT) return fail('too_large');
     x.snapshot = state;
+    used(room);
     return { ok: true };
   },
 
@@ -336,11 +451,13 @@ const api = {
     const room = rooms.get(id);
     const member = room?.members.get(uid);
     if (!room || !member || !seated(member)) return fail('not_member');
+    if (closeIfIdle(room)) return fail('closed');
     if (typeof state !== 'string' || state.length === 0 || !/^[A-Za-z0-9+/]+=*$/u.test(state)) {
       return fail('invalid');
     }
     if (Math.floor((state.length * 3) / 4) > MAX_SNAPSHOT) return fail('too_large');
     room.snapshot = state;
+    used(room);
     return { ok: true };
   },
 
@@ -424,8 +541,14 @@ wss.on('connection', (socket, req) => {
   }
   members.add(socket);
 
+  const homeRoom = roomId.startsWith('session:')
+    ? rooms.get(sessions.get(roomId.slice('session:'.length))?.roomId ?? '')
+    : rooms.get(roomId);
+
   socket.on('message', (data, isBinary) => {
     if (isBinary) return;
+    // a closed room is read-only: nothing is passed on
+    if (!homeRoom || homeRoom.closedAt !== null) return;
     messages += 1;
     const text = data.toString();
     for (const peer of members) {
@@ -438,6 +561,18 @@ wss.on('connection', (socket, req) => {
     if (members.size === 0) sockets.delete(roomId);
   });
 });
+
+// rooms closed 30 days ago are forgotten (like the daily clean-up of the database)
+setInterval(() => {
+  for (const room of rooms.values()) {
+    closeIfIdle(room);
+    if (room.closedAt !== null && Date.now() - room.closedAt > KEEP_CLOSED_MS) {
+      rooms.delete(room.id);
+      codes.delete(room.code);
+      for (const x of roomSessions(room.id)) sessions.delete(x.id);
+    }
+  }
+}, 3_600_000).unref();
 
 server.listen(PORT, () => {
   console.log(`relay listening on ws://localhost:${PORT}`);
