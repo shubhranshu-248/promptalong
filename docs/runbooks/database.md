@@ -48,8 +48,8 @@ service-role key are never used by the app and must never be put in a `VITE_*` v
 
 ## Clean-up
 
-Rooms idle for 30 days, rate-limit rows older than a day and anonymous users older than 30 days
-with no room are deleted by:
+Rooms nobody used for 5 days are closed (read-only), rooms closed 30 days ago, rate-limit rows
+older than a day and anonymous users older than 30 days with no room are deleted by:
 
 ```sql
 select public.delete_idle_rooms();
