@@ -9,6 +9,7 @@ import {
   person,
   promptText,
   takeSeats,
+  ON_SUPABASE,
   type Person,
 } from './helpers';
 
@@ -211,6 +212,7 @@ test.describe('room access', () => {
   test('a seat is freed when someone leaves: the 17th person gets in after that', async ({
     browser,
   }) => {
+    test.skip(ON_SUPABASE, 'fills seats through the local relay');
     const host = await person(browser, 'Host');
     const leaver = await person(browser, 'Leaver');
     const late = await person(browser, 'Late');

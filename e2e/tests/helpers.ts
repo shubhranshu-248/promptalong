@@ -16,6 +16,9 @@ export async function person(browser: Browser, name: string): Promise<Person> {
   return { context, page, name };
 }
 
+/** True when the run syncs through Supabase instead of the local relay (E2E_REALTIME=supabase). */
+export const ON_SUPABASE = process.env.E2E_REALTIME === 'supabase';
+
 /**
  * Fills seats of a room straight through the local relay, without opening a browser for each
  * person (a room holds 16). A seat taken this way counts as present for 90 seconds.

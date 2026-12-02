@@ -1,5 +1,13 @@
 import { expect, test } from '@playwright/test';
-import { closeAll, createRoom, joinRoom, openGeneral, person, type Person } from './helpers';
+import {
+  closeAll,
+  createRoom,
+  joinRoom,
+  ON_SUPABASE,
+  openGeneral,
+  person,
+  type Person,
+} from './helpers';
 
 /** General chat and host rules (ADR-013, Phase 12). */
 
@@ -223,6 +231,7 @@ test.describe('host rules', () => {
   test('a quiet room says so; a room unused for 5 days is closed to newcomers', async ({
     browser,
   }) => {
+    test.skip(ON_SUPABASE, 'ages the room through the local relay');
     const asha = await person(browser, 'Asha');
     const ben = await person(browser, 'Ben');
     const cara = await person(browser, 'Cara');
