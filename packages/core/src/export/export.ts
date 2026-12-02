@@ -3,6 +3,7 @@ import { conversation, turnLabels } from '../history/history';
 import { listContextWithText, readSystemLine } from '../context/context';
 import { peopleMap, readSettings } from '../room/doc';
 import { formatRoomCode } from '../room-code';
+import { listMessages } from '../chat/chat';
 import type { TurnView } from '../turns/turns';
 
 /**
@@ -85,6 +86,36 @@ function sourceOf(input: Y.Doc | ExportSource): ExportSource {
     : { room: input, sessions: [{ name: null, doc: input }] };
 }
 
+/** The General chat's messages, names resolved (empty for a shared-prompt session). */
+export interface ExportModelMessage {
+  author: string;
+  at: number;
+  text: string;
+  /** who wrote the message this one answers (null = not a reply) */
+  replyTo: string | null;
+  /** e.g. "👍 2 · 🎉 1" ('' = none) */
+  reactions: string;
+  reactionCount: number;
+}
+
+function messagesOf(doc: Y.Doc, name: (pid: string) => string): ExportModelMessage[] {
+  const list = listMessages(doc);
+  const byId = new Map(list.map((m) => [m.id, m]));
+  return list.map((m) => {
+    const parent = m.replyTo ? byId.get(m.replyTo) : undefined;
+    return {
+      author: name(m.authorPid),
+      at: m.at,
+      text: m.text,
+      replyTo: parent ? name(parent.authorPid) : null,
+      reactions: m.reactions.map((r) => `${r.emoji} ${String(r.pids.length)}`).join(' · '),
+      reactionCount: m.reactions.reduce((n, r) => n + r.pids.length, 0),
+    };
+  });
+}
+
+const stamp = (at: number) => new Date(at).toISOString().slice(0, 16).replace('T', ' ');
+
 function turnsMarkdown(
   out: string[],
   doc: Y.Doc,
@@ -94,6 +125,13 @@ function turnsMarkdown(
 ): void {
   const labels = turnLabels(doc);
   const turns = conversation(doc);
+  const messages = turns.length === 0 ? messagesOf(doc, name) : [];
+  for (const m of messages) {
+    const reply = m.replyTo ? ` (reply to ${m.replyTo})` : '';
+    out.push(`**${m.author}**${reply} · ${stamp(m.at)} UTC`, '', m.text, '');
+    if (m.reactions) out.push(`Reactions: ${m.reactions}`, '');
+  }
+  if (messages.length > 0) return;
   if (turns.length === 0) out.push('Nothing has been sent here yet.', '');
   for (const turn of turns) {
     const label = labels.get(turn.id) ?? '';
@@ -287,11 +325,25 @@ export function exportJson(input: Y.Doc | ExportSource, options: ExportOptions):
     : {
         ...head,
         ...context(room, 'instructions'),
-        sessions: sessions.map((s) => ({
-          name: s.name ?? 'Session',
-          ...context(s.doc, 'instructions'),
-          turns: turnsJson(s.doc, name, options),
-        })),
+        sessions: sessions.map((s) => {
+          const messages = messagesOf(s.doc, name);
+          return {
+            name: s.name ?? 'Session',
+            ...context(s.doc, 'instructions'),
+            turns: turnsJson(s.doc, name, options),
+            ...(messages.length > 0
+              ? {
+                  messages: messages.map((m) => ({
+                    author: m.author,
+                    at: new Date(m.at).toISOString(),
+                    text: m.text,
+                    replyTo: m.replyTo,
+                    reactions: m.reactions || null,
+                  })),
+                }
+              : {}),
+          };
+        }),
       };
   return `${JSON.stringify(record, null, 2)}\n`;
 }
@@ -325,6 +377,8 @@ export interface ExportModelSession {
   instructions: string;
   context: ExportModelItem[];
   turns: ExportModelTurn[];
+  /** General's chat messages (empty for a shared-prompt session) */
+  messages: ExportModelMessage[];
 }
 
 export interface ExportModel {
@@ -378,6 +432,7 @@ export function exportModel(input: Y.Doc | ExportSource, options: ExportOptions)
             : [],
           comparison: t.compareOf !== undefined,
         })),
+        messages: messagesOf(s.doc, name),
       };
     }),
   };

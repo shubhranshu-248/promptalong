@@ -31,9 +31,11 @@ export {
 export {
   ACCESS_FIELD,
   isMarkedDeleted,
+  isMarkedEnding,
   isMarkedRemoved,
   lockedBy,
   markDeleted,
+  markEnding,
   markRemoved,
   readLocked,
   removedPeople,
