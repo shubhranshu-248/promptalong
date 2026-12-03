@@ -114,7 +114,7 @@ describe('RoomSession', () => {
     const [ta, tb] = [sa.getSnapshot().turns[0], sb.getSnapshot().turns[0]];
     expect(tb?.answer).toBe(ta?.answer);
     expect(tb?.answer).toMatch(/^Short answer to "Make it 2 minutes": done\.$/u);
-    expect(tb?.provider.label).toBe('Demo model');
+    expect(tb?.provider.label).toBe('Test model');
     expect(tb?.requestHash).toMatch(/^[0-9a-f]{64}$/u);
     expect(promptText(sa.doc)).toBe('');
     await waitFor(() => promptText(sb.doc) === '' && sb.getSnapshot().lock === null);

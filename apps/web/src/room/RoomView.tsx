@@ -135,7 +135,7 @@ function RoomMenu({
   onEnd,
   onDelete,
 }: {
-  /** omitted in the demo room (it cannot be joined) */
+  /** (omitted where the room cannot be joined) */
   onShare?: (() => void) | undefined;
   onRename: () => void;
   onLeave: () => void;
@@ -242,13 +242,12 @@ function RoomMenu({
   );
 }
 
-function statusLine(s: RoomSnapshot, ss: SessionSnapshot, demo: boolean): string {
+function statusLine(s: RoomSnapshot, ss: SessionSnapshot): string {
   if (s.state === 'offline' || ss.state === 'offline') {
     return 'Offline. Your edits are saved on this device.';
   }
   if (s.state === 'connecting' || ss.state === 'connecting') return 'Connecting…';
   if (!s.savedLocally || !ss.savedLocally) return 'Loading…';
-  if (demo) return 'Demo room: nothing here is saved.';
   const others = ss.people.length - 1;
   return others > 0
     ? `${String(ss.people.length)} people in this session. Everything syncs as you type.`
@@ -440,20 +439,7 @@ function EmptyRoom({
   );
 }
 
-/** The live demo room (/demo): its banner; no sharing, the demo model only, nothing saved. */
-export interface DemoRoom {
-  banner: ReactNode;
-}
-
-export function RoomView({
-  session,
-  openShare,
-  demo,
-}: {
-  session: RoomSession;
-  openShare: boolean;
-  demo?: DemoRoom;
-}) {
+export function RoomView({ session, openShare }: { session: RoomSession; openShare: boolean }) {
   const snap = useRoomSnapshot(session);
   if (snap.ended) {
     return <RoomBlocked reason={snap.ended} code={session.code} name={snap.settings?.name} />;
@@ -471,15 +457,7 @@ export function RoomView({
       </div>
     );
   }
-  return (
-    <RoomWorkspace
-      session={session}
-      snap={snap}
-      conn={conn}
-      openShare={openShare}
-      {...(demo ? { demo } : {})}
-    />
-  );
+  return <RoomWorkspace session={session} snap={snap} conn={conn} openShare={openShare} />;
 }
 
 function RoomWorkspace({
@@ -487,13 +465,11 @@ function RoomWorkspace({
   snap,
   conn,
   openShare,
-  demo,
 }: {
   session: RoomSession;
   snap: RoomSnapshot;
   conn: SessionConn;
   openShare: boolean;
-  demo?: DemoRoom;
 }) {
   const ss = useSessionSnapshot(session, conn);
   const navigate = useNavigate();
@@ -585,19 +561,10 @@ function RoomWorkspace({
     };
   }, [ctxOpen, sidebarOpen]);
 
-  const openModel = useCallback(
-    (focus?: ProviderKind) => {
-      if (demo) {
-        setNotice(
-          'The demo room always uses the demo model. Start your own room to use your own key, an in-browser model or Ollama.',
-        );
-        return;
-      }
-      setModelFocus(focus);
-      setModelOpen(true);
-    },
-    [demo],
-  );
+  const openModel = useCallback((focus?: ProviderKind) => {
+    setModelFocus(focus);
+    setModelOpen(true);
+  }, []);
 
   const me = snap.me;
   const host = snap.people.find((p) => p.host);
@@ -754,7 +721,6 @@ function RoomWorkspace({
         onClose={() => {
           setSidebarOpen(false);
         }}
-        demo={demo !== undefined}
         ended={closed !== null}
         code={session.code}
         people={snap.people}
@@ -830,7 +796,6 @@ function RoomWorkspace({
       ) : null}
 
       <div className="flex min-w-0 flex-1 flex-col">
-        {demo?.banner}
         <header className="flex h-14 flex-none items-center gap-1.5 px-3 max-md:px-2">
           {!sidebarOpen || !docked ? (
             <button
@@ -877,7 +842,7 @@ function RoomWorkspace({
               <Avatar key={p.pid} person={p} />
             ))}
           </span>
-          {demo || closed ? null : (
+          {closed ? null : (
             <button
               type="button"
               onClick={() => {
@@ -893,7 +858,7 @@ function RoomWorkspace({
           <ThemeToggle className="ml-1" />
           <RoomMenu
             onShare={
-              demo || closed
+              closed
                 ? undefined
                 : () => {
                     setShareOpen(true);
@@ -962,7 +927,7 @@ function RoomWorkspace({
             </button>
           </Notice>
         ) : null}
-        {demo ? null : snap.state === 'offline' ? (
+        {snap.state === 'offline' ? (
           <Notice tone="warn" testId="offline-banner">
             <span>
               <b>Offline.</b> Your edits are saved on this device and sync when you are back.
@@ -1008,9 +973,9 @@ function RoomWorkspace({
                       hostOnly={hostOnly}
                       hostName={host?.name ?? null}
                       iAmHost={iAmHost}
-                      alone={!demo && !localOnly && snap.state === 'alone' && others === 0}
-                      code={demo ? null : session.code}
-                      starters={!demo && closed === null}
+                      alone={!localOnly && snap.state === 'alone' && others === 0}
+                      code={session.code}
+                      starters={closed === null}
                       onStarter={(text) => {
                         addToPrompt(conn, text, me.pid);
                       }}
@@ -1116,7 +1081,7 @@ function RoomWorkspace({
                           ? { id: streaming.id, stopping: streaming.stopRequestedBy !== undefined }
                           : null
                       }
-                      status={statusLine(snap, ss, demo !== undefined)}
+                      status={statusLine(snap, ss)}
                       placeholder={
                         ss.path.length === 0
                           ? 'Write the prompt together…'
@@ -1245,7 +1210,7 @@ function RoomWorkspace({
         onSaved={() => {
           void sendPrompt(conn, pendingRetry, (text) => tokensFor.current(text));
         }}
-        onUseDemo={() => {
+        onUseDefault={() => {
           setRoomModel(conn.doc, { ...DEFAULT_MODEL, setBy: me.pid });
         }}
       />

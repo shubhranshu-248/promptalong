@@ -1,7 +1,7 @@
 import * as Dialog from '@radix-ui/react-dialog';
 import {
   ENDPOINTS,
-  MOCK_MODELS,
+  TEST_MODEL,
   OLLAMA_SUGGESTED_MODEL,
   WEBLLM_MODELS,
   findEndpoint,
@@ -259,7 +259,7 @@ function OpenModelDialog({
     setError(null);
     switch (kind) {
       case 'mock':
-        onUse({ kind: 'mock', model: MOCK_MODELS[0]?.id ?? 'mock-pitch-coach' });
+        onUse({ kind: 'mock', model: TEST_MODEL.model });
         break;
       case 'byok': {
         if (keyInput.trim()) {
@@ -321,14 +321,16 @@ function OpenModelDialog({
       }
     >
       <div className="flex flex-col gap-3" role="radiogroup" aria-label="Model">
-        <Option
-          value="mock"
-          checked={kind === 'mock'}
-          onSelect={setKind}
-          title="Demo model"
-          badge="default"
-          desc="Scripted answers. No key, no download, works offline. Best for trying things out."
-        />
+        {__TEST_MODEL__ ? (
+          <Option
+            value="mock"
+            checked={kind === 'mock'}
+            onSelect={setKind}
+            title="Test model"
+            badge="tests only"
+            desc="Scripted answers for automated tests. The site's own build does not have it."
+          />
+        ) : null}
 
         <Option
           value="byok"
@@ -439,7 +441,7 @@ function OpenModelDialog({
           onSelect={setKind}
           disabled={webGpu === false}
           title="In your browser"
-          badge={webGpu === false ? 'not available' : 'WebGPU'}
+          badge={webGpu === false ? 'not available' : 'default · free'}
           badgeTone={webGpu === false ? 'neutral' : 'accent'}
           desc={
             webGpu === false
@@ -581,14 +583,14 @@ export function AddKeyDialog({
   choice,
   myName,
   onSaved,
-  onUseDemo,
+  onUseDefault,
 }: {
   open: boolean;
   onOpenChange: (open: boolean) => void;
   choice: RoomModelChoice;
   myName: string;
   onSaved: () => void;
-  onUseDemo: () => void;
+  onUseDefault: () => void;
 }) {
   const ids = { key: useId(), forget: useId() };
   const [value, setValue] = useState('');
@@ -608,10 +610,10 @@ export function AddKeyDialog({
           <Button
             onClick={() => {
               onOpenChange(false);
-              onUseDemo();
+              onUseDefault();
             }}
           >
-            Use the demo model instead
+            Use the in-browser model instead
           </Button>
           <Button
             variant="primary"
