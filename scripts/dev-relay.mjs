@@ -12,6 +12,8 @@
 //   * the General chat and host rules of 20261202090000_general_chat_and_host_rules.sql: two
 //     default sessions (General chat + the room's own session), no deletes, end_room, rooms
 //     closing after RELAY_IDLE_MS without use, host passing on after RELAY_HOST_AWAY_MS
+//   * the site functions of 20261203090000_legal_contact_stats.sql: list_legal_pages (from
+//     apps/web/content/legal), accept_terms, submit_contact, note_send, public_stats
 //   * a channel per session (`?room=session:{id}`): members and the host only; nothing is
 //     passed on in a closed room
 // The caller's browser id (`uid` in the body) stands in for a signed-in user. Everything is
@@ -22,6 +24,7 @@
 //   RELAY_HOST_AWAY_MS / RELAY_IDLE_MS    shorter host-away and idle times (tests)
 //   RELAY_TEST=1                          POST /api/test_age_room moves a room's last use back
 import { randomUUID } from 'node:crypto';
+import { readFileSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { WebSocketServer } from 'ws';
 
@@ -59,6 +62,22 @@ const hits = new Map();
 let messages = 0;
 
 const fail = (reason, extra = {}) => ({ ok: false, reason, ...extra });
+
+const LEGAL = [
+  ['acceptable-use', 'Acceptable Use Policy'],
+  ['privacy', 'Privacy Policy'],
+  ['terms', 'Terms of Service'],
+];
+const STARTED = new Date().toISOString();
+/** @type {{ kind: string, name: string, email: string, message: string }[]} */
+const contactMessages = [];
+const accepted = new Set();
+/** day (YYYY-MM-DD) -> sends */
+const sendsByDay = new Map();
+/** room id -> created (ms) */
+const createdAt = new Map();
+/** functions anyone may call, without an anonymous user */
+const PUBLIC = new Set(['list_legal_pages', 'public_stats']);
 const roomJson = (r) => ({
   id: r.id,
   code: r.code,
@@ -164,8 +183,8 @@ function giveHostBack(room, uid) {
 }
 const active = (m, now) => seated(m) && now - m.lastSeen < ACTIVE_MS;
 
-function rateLimited(uid, kind, max) {
-  if (!RATE_LIMITS) return false;
+function rateLimited(uid, kind, max, always = false) {
+  if (!RATE_LIMITS && !always) return false;
   const key = `${uid}:${kind}`;
   const now = Date.now();
   const recent = (hits.get(key) ?? []).filter((t) => now - t < 3_600_000);
@@ -221,6 +240,7 @@ const api = {
     });
     rooms.set(room.id, room);
     codes.set(code, room.id);
+    createdAt.set(room.id, Date.now());
     ensureDefaults(room, uid);
     return { ok: true, room: roomJson(room), slot: 1, uid };
   },
@@ -337,6 +357,76 @@ const api = {
       room.sessionsRev += 1;
     }
     return { ok: true, room: roomJson(room) };
+  },
+
+  list_legal_pages() {
+    return LEGAL.map(([slug, title]) => ({
+      slug,
+      title,
+      body: readFileSync(new URL(`../apps/web/content/legal/${slug}.md`, import.meta.url), 'utf8'),
+      version: 1,
+      updated_at: STARTED,
+    }));
+  },
+
+  accept_terms({ uid, version }) {
+    if (typeof version !== 'string' || !/^[0-9A-Za-z.-]{1,32}$/u.test(version)) {
+      return fail('invalid');
+    }
+    accepted.add(`${uid}:${version}`);
+    return { ok: true };
+  },
+
+  submit_contact({ uid, kind, name, email, message }) {
+    const clean = cleanLine(name, 80);
+    const mail = String(email ?? '')
+      .trim()
+      .toLowerCase();
+    const text = String(message ?? '').trim();
+    if (
+      !['contact', 'grievance', 'deletion'].includes(kind) ||
+      !clean ||
+      mail.length > 254 ||
+      !/^[^@\s]+@[^@\s]+\.[^@\s]+$/u.test(mail) ||
+      text.length < 10 ||
+      text.length > 4000
+    ) {
+      return fail('invalid');
+    }
+    if (rateLimited(uid, 'contact', 5, true)) return fail('rate_limited');
+    contactMessages.push({ kind, name: clean, email: mail, message: text });
+    return { ok: true };
+  },
+
+  note_send({ uid, room: id }) {
+    const room = rooms.get(id);
+    const me = room?.members.get(uid);
+    if (!room || !me || !seated(me)) return fail('not_member');
+    if (closeIfIdle(room)) return fail('closed');
+    const day = new Date().toISOString().slice(0, 10);
+    sendsByDay.set(day, (sendsByDay.get(day) ?? 0) + 1);
+    return { ok: true };
+  },
+
+  public_stats() {
+    const now = Date.now();
+    let roomsOpen = 0;
+    let people = 0;
+    for (const room of rooms.values()) {
+      if (room.closedAt !== null) continue;
+      const here = [...room.members.values()].filter((m) => active(m, now)).length;
+      if (here > 0) roomsOpen += 1;
+      people += here;
+    }
+    const week = now - 7 * 24 * 3600 * 1000;
+    let prompts = 0;
+    for (const [day, n] of sendsByDay) if (Date.parse(day) > week - 24 * 3600 * 1000) prompts += n;
+    return {
+      rooms_open_now: roomsOpen,
+      people_now: people,
+      rooms_this_week: [...createdAt.values()].filter((t) => t > week).length,
+      prompts_this_week: prompts,
+    };
   },
 
   /** tests only (RELAY_TEST=1): the room (id or code) was last used `ms` ago */
@@ -507,7 +597,11 @@ const server = createServer((req, res) => {
       send(400, fail('invalid'));
       return;
     }
-    if (typeof body !== 'object' || body === null || !UID_RE.test(String(body.uid))) {
+    if (typeof body !== 'object' || body === null) {
+      send(400, fail('invalid'));
+      return;
+    }
+    if (!PUBLIC.has(name) && !UID_RE.test(String(body.uid))) {
       send(200, fail('not_signed_in'));
       return;
     }
