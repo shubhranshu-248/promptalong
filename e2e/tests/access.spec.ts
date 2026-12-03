@@ -294,7 +294,7 @@ test.describe('export', () => {
       expect(markdown).toContain('**Prompt** (Aarav, Meera)');
       expect(markdown).toContain('> /short Make it 2 minutes');
       expect(markdown).toContain('Context: Survey numbers (Meera)');
-      expect(markdown).toContain('Model: Demo model');
+      expect(markdown).toContain('Model: Test model');
       expect(markdown).toContain('### Survey numbers (Meera, note)');
 
       // JSON without names and without context

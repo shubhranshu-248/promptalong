@@ -1,7 +1,18 @@
 import AxeBuilder from '@axe-core/playwright';
 import { expect, test } from '@playwright/test';
 
-const PAGES = ['/', '/new', '/demo', '/about', '/nowhere', '/r/K7QM2X', '/r/K7QM2X?named'];
+const PAGES = [
+  '/',
+  '/new',
+  '/about',
+  '/terms',
+  '/privacy',
+  '/acceptable-use',
+  '/contact',
+  '/nowhere',
+  '/r/K7QM2X',
+  '/r/K7QM2X?named',
+];
 const VIEWPORTS = [
   { name: 'desktop', width: 1440, height: 900 },
   { name: 'mobile', width: 390, height: 844 },
@@ -17,6 +28,7 @@ for (const scheme of ['light', 'dark'] as const) {
           // the room itself (name already chosen), not the join gate
           await page.addInitScript(() => {
             window.localStorage.setItem('promptalong:name', 'Aarav');
+            window.localStorage.setItem('promptalong:terms', '2026-12-03');
           });
         }
         await page.goto(path.replace('?named', ''));

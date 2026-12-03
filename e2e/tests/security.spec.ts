@@ -62,9 +62,12 @@ test('the app works under the production Content-Security-Policy', async ({ brow
     await expect(page.getByTestId('turn-answer').last()).toHaveAttribute('data-status', 'done');
     expect(await violations(page)).toEqual([]);
 
-    await page.goto('/demo');
-    await expect(page.locator('.pa-caret').first()).toBeVisible({ timeout: 15_000 });
-    expect(await violations(page)).toEqual([]);
+    // pages built ahead of time: their data and structured-data scripts are not run as code
+    for (const path of ['/', '/privacy', '/contact']) {
+      await page.goto(path);
+      await expect(page.locator('h1')).toBeVisible();
+      expect(await violations(page)).toEqual([]);
+    }
   } finally {
     await aarav.context.close();
   }

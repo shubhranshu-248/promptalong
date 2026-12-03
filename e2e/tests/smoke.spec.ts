@@ -6,7 +6,9 @@ test('landing page loads with its main actions', async ({ page }) => {
   await page.goto('/');
   await expect(page.getByRole('heading', { level: 1 })).toContainText('Everyone prompts.');
   await expect(page.getByRole('link', { name: 'Start a room' }).first()).toBeVisible();
-  await expect(page.getByRole('link', { name: 'Try the live demo' })).toBeVisible();
+  await expect(page.getByRole('link', { name: 'Join with a code' })).toBeVisible();
+  // no live demo, no demo model (ADR-013)
+  await expect(page.getByText(/live demo|demo model/iu)).toHaveCount(0);
   expect(errors).toEqual([]);
 });
 
@@ -28,11 +30,15 @@ test('two people open the same room link in separate browsers', async ({ browser
 
 test('client-side navigation and unknown routes', async ({ page }) => {
   await page.goto('/');
-  await page.getByRole('link', { name: 'Try the live demo' }).click();
-  await expect(page).toHaveURL(/\/demo$/u);
-  await expect(page.getByTestId('demo-banner')).toContainText('Live demo');
-  await expect(page.getByTestId('room-title')).toHaveText('Demo: Hackathon pitch');
-  await page.goto('/does-not-exist');
+  await page.getByRole('contentinfo').getByRole('link', { name: 'Privacy' }).click();
+  await expect(page).toHaveURL(/\/privacy$/u);
+  await expect(page.getByRole('heading', { level: 1 })).toHaveText('Privacy Policy');
+  await expect(page).toHaveTitle('Privacy Policy - PromptAlong');
+  // the old demo address goes home
+  await page.goto('/demo');
+  await expect(page).toHaveURL(/\/$/u);
+  const missing = await page.goto('/does-not-exist');
+  expect(missing?.status()).toBe(404);
   await expect(page.getByRole('heading', { name: 'This page wandered off' })).toBeVisible();
 });
 

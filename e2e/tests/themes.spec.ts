@@ -186,9 +186,9 @@ for (const scheme of ['light', 'dark'] as const) {
         await check('model');
         await page.keyboard.press('Escape');
 
-        await page.goto('/demo');
-        await expect(page.getByTestId('prompt-editor')).toBeVisible();
-        await check('demo');
+        await page.goto('/terms');
+        await expect(page.getByRole('heading', { level: 1 })).toHaveText('Terms of Service');
+        await check('terms');
       } finally {
         await closeAll(people);
       }
