@@ -1,7 +1,8 @@
-import { createBrowserRouter, type RouteObject } from 'react-router';
+import { Navigate, type RouteObject } from 'react-router';
 import { Landing } from './routes/Landing';
 import { Loading } from './components/Loading';
 import { NotFound } from './routes/NotFound';
+import { loadLegal } from './site/legal';
 
 /** The landing page is eager; every other screen is a lazy chunk. */
 export const routes: RouteObject[] = [
@@ -16,17 +17,23 @@ export const routes: RouteObject[] = [
     HydrateFallback: Loading,
     lazy: async () => ({ Component: (await import('./room/RoomPage')).RoomPage }),
   },
-  {
-    path: '/demo',
-    HydrateFallback: Loading,
-    lazy: async () => ({ Component: (await import('./demo/DemoPage')).DemoPage }),
-  },
+  // the live demo is gone (ADR-013); old links land on the home page (301 on Vercel too)
+  { path: '/demo', element: <Navigate to="/" replace /> },
   {
     path: '/about',
     HydrateFallback: Loading,
     lazy: async () => ({ Component: (await import('./routes/About')).About }),
   },
+  ...(['terms', 'privacy', 'acceptable-use'] as const).map((slug) => ({
+    path: `/${slug}`,
+    HydrateFallback: Loading,
+    loader: () => loadLegal(slug),
+    lazy: async () => ({ Component: (await import('./routes/Legal')).Legal }),
+  })),
+  {
+    path: '/contact',
+    HydrateFallback: Loading,
+    lazy: async () => ({ Component: (await import('./routes/Contact')).Contact }),
+  },
   { path: '*', element: <NotFound /> },
 ];
-
-export const router = createBrowserRouter(routes);

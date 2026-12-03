@@ -11,6 +11,8 @@ import { useLocation, useNavigate } from 'react-router';
 import { SiteNav } from '../components/SiteNav';
 import { cleanCodeChar } from './code';
 import { NameField } from '../room/dialogs';
+import { AgeTerms } from '../components/AgeTerms';
+import { acceptTermsHere, hasAcceptedTerms } from '../site/terms';
 import { getDisplayName, saveDisplayName } from '../room/identity';
 
 export function CodeInput({
@@ -112,6 +114,10 @@ export function LobbyPage() {
   const [codeInvalid, setCodeInvalid] = useState(false);
   const [name, setName] = useState(() => getDisplayName() ?? '');
   const [nameInvalid, setNameInvalid] = useState(false);
+  // asked once per browser (and again when the terms change)
+  const [askTerms] = useState(() => !hasAcceptedTerms());
+  const [terms, setTerms] = useState(false);
+  const [termsInvalid, setTermsInvalid] = useState(false);
   const joinRef = useRef<HTMLHeadingElement>(null);
   const preview = presenceHex(1);
 
@@ -126,6 +132,12 @@ export function LobbyPage() {
       document.getElementById('display-name')?.focus();
       return null;
     }
+    if (askTerms && !terms) {
+      setTermsInvalid(true);
+      document.getElementById('age-terms')?.focus();
+      return null;
+    }
+    if (askTerms) acceptTermsHere();
     saveDisplayName(clean);
     return clean;
   };
@@ -157,7 +169,7 @@ export function LobbyPage() {
           Start or join a room
         </h1>
         <p className="mt-2 text-text-muted">
-          Up to 8 people write one prompt together. No sign-up.
+          Up to 16 people plan in a chat and write one prompt together. No sign-up.
         </p>
 
         <div className="mt-8 flex items-center gap-3">
@@ -191,6 +203,18 @@ export function LobbyPage() {
             ? 'Add your name first - it is shown next to your cursor.'
             : 'Shown next to your cursor and on what you write.'}
         </p>
+        {askTerms ? (
+          <div className="mt-4">
+            <AgeTerms
+              checked={terms}
+              onChange={(v) => {
+                setTerms(v);
+                setTermsInvalid(false);
+              }}
+              invalid={termsInvalid}
+            />
+          </div>
+        ) : null}
 
         <form
           className="mt-8"

@@ -1,6 +1,7 @@
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { createMemoryRouter, RouterProvider } from 'react-router';
 import { routes } from '../router';
+import { TERMS_VERSION } from '../site/terms';
 import { cleanCodeChar } from './code';
 
 function renderAt(path: string) {
@@ -35,7 +36,24 @@ describe('lobby', () => {
     expect(router.state.location.pathname).toBe('/new');
   });
 
+  it('asks once for "18 or older + the terms" before a room opens', async () => {
+    const router = renderAt('/new');
+    fireEvent.change(await screen.findByLabelText('Your display name'), {
+      target: { value: 'Aarav' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'Create room' }));
+    expect(screen.getByRole('alert')).toHaveTextContent('PromptAlong is for people 18 and older');
+    expect(router.state.location.pathname).toBe('/new');
+    fireEvent.click(screen.getByTestId('age-terms'));
+    fireEvent.click(screen.getByRole('button', { name: 'Create room' }));
+    await waitFor(() => {
+      expect(router.state.location.pathname).toMatch(/^\/r\//u);
+    });
+    expect(localStorage.getItem('promptalong:terms')).toBe(TERMS_VERSION);
+  });
+
   it('creates a room and opens it with the share dialog', async () => {
+    localStorage.setItem('promptalong:terms', TERMS_VERSION);
     const router = renderAt('/new');
     fireEvent.change(await screen.findByLabelText('Your display name'), {
       target: { value: 'Aarav' },
@@ -54,6 +72,7 @@ describe('lobby', () => {
 
   it('joins with a pasted code and rejects a bad one', async () => {
     localStorage.setItem('promptalong:name', 'Meera');
+    localStorage.setItem('promptalong:terms', TERMS_VERSION);
     const router = renderAt('/new');
     const first = await screen.findByTestId('code-0');
     fireEvent.change(first, { target: { value: 'K7Q' } });

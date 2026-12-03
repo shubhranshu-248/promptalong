@@ -11,6 +11,7 @@ import {
   readTouchResult,
   toBase64,
   type ActionResult,
+  type ContactInput,
   type JoinResult,
   type RoomBackend,
   type RoomInfo,
@@ -117,6 +118,23 @@ export class SupabaseBackend implements RoomBackend {
 
   transferHost(roomId: string, uid: string): Promise<ActionResult> {
     return this.action('transfer_host', { p_room: roomId, p_uid: uid });
+  }
+
+  acceptTerms(version: string): Promise<ActionResult> {
+    return this.action('accept_terms', { p_version: version });
+  }
+
+  submitContact(input: ContactInput): Promise<ActionResult> {
+    return this.action('submit_contact', {
+      p_kind: input.kind,
+      p_name: input.name,
+      p_email: input.email,
+      p_message: input.message,
+    });
+  }
+
+  noteSend(roomId: string): void {
+    void this.rpc('note_send', { p_room: roomId });
   }
 
   endRoom(roomId: string): Promise<ActionResult> {

@@ -27,6 +27,13 @@ export interface RoomInfo {
   autoHostFrom: string | null;
 }
 
+export interface ContactInput {
+  kind: 'contact' | 'grievance' | 'deletion';
+  name: string;
+  email: string;
+  message: string;
+}
+
 /** "General" is a plain group chat; every other session is a shared prompt (ADR-013). */
 export type SessionKind = 'chat' | 'prompt';
 
@@ -76,6 +83,8 @@ export type ActionFailure =
   | 'invalid'
   /** the room is closed: read-only */
   | 'closed'
+  /** too many of these in the last hour */
+  | 'rate-limited'
   | 'offline'
   | 'unavailable';
 
@@ -102,6 +111,12 @@ export interface RoomBackend {
   setLocked(roomId: string, locked: boolean): Promise<ActionResult>;
   removeMember(roomId: string, uid: string): Promise<ActionResult>;
   transferHost(roomId: string, uid: string): Promise<ActionResult>;
+  /** records "18 or older, agrees to the Terms and the Privacy Policy" for this terms version */
+  acceptTerms(version: string): Promise<ActionResult>;
+  /** the Contact page */
+  submitContact(input: ContactInput): Promise<ActionResult>;
+  /** counts one Send for the home page's live numbers (no content); best effort */
+  noteSend(roomId: string): void;
   /** host only: closes the room for everyone (read-only, deleted 30 days later) */
   endRoom(roomId: string): Promise<ActionResult>;
   deleteRoom(roomId: string): Promise<ActionResult>;
@@ -156,6 +171,7 @@ const ACTIONS: Record<string, ActionFailure> = {
   too_many: 'too-many',
   invalid: 'invalid',
   closed: 'closed',
+  rate_limited: 'rate-limited',
 };
 
 const time = (value: unknown): number | null => {

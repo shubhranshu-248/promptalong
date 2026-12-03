@@ -54,7 +54,7 @@ export function sendPrompt(
   session: SessionConn,
   retry?: Retry,
   tokens?: (text: string) => { tokens: number; exact: boolean } | null,
-  /** the model to call instead of the room's one (the demo's scripted people use a fast demo model in tests) */
+  /** the model to call instead of the room's one (tests use a fast scripted model) */
   override?: Provider,
   /** another model than the session's (a comparison), and the turn it compares with */
   extra?: { choice?: RoomModelChoice; compareOf?: string },
@@ -63,7 +63,7 @@ export function sendPrompt(
   const choice = extra?.choice ?? snap.model;
   const provider = override ?? providerFor(choice);
   const text = retry?.text ?? promptText(session.doc).trim();
-  return session.stream.send({
+  const sent = session.stream.send({
     promptText: text,
     ...(retry ? { spans: retry.spans } : {}),
     provider: {
@@ -80,4 +80,9 @@ export function sendPrompt(
     clearPrompt: retry === undefined,
     describeError,
   });
+  // the home page's live numbers count Sends (no content)
+  void sent.then((res) => {
+    if (res.ok) session.noteSent();
+  });
+  return sent;
 }

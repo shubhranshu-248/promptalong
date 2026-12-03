@@ -100,6 +100,8 @@ export interface SessionConnDeps {
   isDefault: boolean;
   /** 'chat' = General (messages only, no prompt) */
   kind?: SessionKind;
+  /** called after this page started a Send (counted for the home page's numbers) */
+  onSent?: () => void;
   /** this page prepares the session's prompt when it has none (the host's page) */
   preparer: () => boolean;
   now?: () => number;
@@ -171,6 +173,10 @@ export class SessionConn {
       messages: [],
       mentions: 0,
     };
+  }
+
+  noteSent(): void {
+    this.deps.onSent?.();
   }
 
   get kind(): SessionKind {

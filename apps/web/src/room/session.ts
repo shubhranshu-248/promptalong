@@ -148,7 +148,7 @@ export interface RoomAccess {
 export const HEARTBEAT_MS = 30_000;
 export const SAVE_QUIET_MS = 10_000;
 export const SAVE_MAX_WAIT_MS = 30_000;
-/** the shared-prompt session of a room that has no server (the demo, rooms on this device only) */
+/** the shared-prompt session of a room that has no server (rooms on this device only, tests) */
 export const LOCAL_SESSION_ID = 'general';
 /** the General chat of a room on this device only */
 export const LOCAL_CHAT_ID = 'chat';
@@ -159,7 +159,7 @@ export interface RoomSessionDeps {
   pid: string;
   name: string;
   transport: Transport;
-  /** live channel of a session in a room without a server (the demo's in-page channel) */
+  /** live channel of a session in a room without a server (an in-page channel, in tests) */
   sessionTransport?: (sessionId: string) => Transport;
   /** the server side of the room; omitted for rooms that live on this device only */
   access?: RoomAccess;
@@ -167,8 +167,7 @@ export interface RoomSessionDeps {
   persist?: (doc: Y.Doc, key: string) => LocalStore;
   create?: CreateOptions;
   /**
-   * Where this person sits in join order and which colour they ask for. The live demo shows the
-   * visitor's room first and lets the scripted teammates join a moment later.
+   * Where this person sits in join order and which colour they ask for (tests set them).
    */
   joinedAt?: number;
   slot?: number;
@@ -177,7 +176,7 @@ export interface RoomSessionDeps {
   stream?: { claimMs?: number; beatMs?: number; staleMs?: number; flushMs?: number };
   /**
    * This page writes the shared prompt of a session that has none (default: in rooms without a
-   * server; the demo's scripted teammates say no, the visitor's page does it).
+   * server; in tests, scripted pages may say no).
    */
   prepare?: boolean;
   /** where to remember the open session between visits (sessionStorage in the app) */
@@ -500,7 +499,7 @@ export class RoomSession {
         members: [this.deps.pid],
         createdAt: '',
       };
-      // the live demo keeps its one session; a room on this device has General too
+      // an in-page room (tests) has its one shared prompt; a room on this device has General too
       infos = this.deps.sessionTransport
         ? [prompt]
         : [
@@ -567,6 +566,10 @@ export class RoomSession {
       room: this.doc,
       me: () => this.snapshot.me,
       kind: info.kind,
+      onSent: () => {
+        const access = this.managed;
+        if (access) access.backend.noteSend(access.room.id);
+      },
       // the room's own session takes over a conversation kept in an older room copy
       isDefault: info.isDefault && info.kind === 'prompt',
       // the page that made the session prepares its prompt; otherwise the host's page

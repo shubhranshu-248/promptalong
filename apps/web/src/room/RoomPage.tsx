@@ -10,6 +10,8 @@ import { getDisplayName, saveDisplayName } from './identity';
 import { RoomView } from './RoomView';
 import type { CreateOptions } from './session';
 import { useRoomAccess } from './useRoomAccess';
+import { AgeTerms } from '../components/AgeTerms';
+import { acceptTermsHere, hasAcceptedTerms } from '../site/terms';
 import { useRoomSession, type OpenRoom } from './useRoomSession';
 
 interface RoomLocationState {
@@ -29,9 +31,20 @@ function readState(value: unknown): RoomLocationState {
   return out;
 }
 
-export function JoinGate({ code, onJoin }: { code: string; onJoin: (name: string) => void }) {
-  const [name, setName] = useState('');
+export function JoinGate({
+  code,
+  onJoin,
+  initialName = '',
+}: {
+  code: string;
+  onJoin: (name: string) => void;
+  initialName?: string;
+}) {
+  const [name, setName] = useState(initialName);
   const [invalid, setInvalid] = useState(false);
+  const [askTerms] = useState(() => !hasAcceptedTerms());
+  const [terms, setTerms] = useState(false);
+  const [termsInvalid, setTermsInvalid] = useState(false);
   const preview = presenceHex(1);
   return (
     <>
@@ -48,7 +61,10 @@ export function JoinGate({ code, onJoin }: { code: string; onJoin: (name: string
             e.preventDefault();
             const clean = cleanDisplayName(name);
             setInvalid(!clean);
-            if (clean) onJoin(clean);
+            if (askTerms && !terms) setTermsInvalid(true);
+            if (!clean || (askTerms && !terms)) return;
+            if (askTerms) acceptTermsHere();
+            onJoin(clean);
           }}
         >
           <div className="flex items-center gap-3 rounded-md bg-surface-2 p-3">
@@ -67,6 +83,19 @@ export function JoinGate({ code, onJoin }: { code: string; onJoin: (name: string
             </div>
           </div>
           {invalid ? <p className="mt-1.5 text-xs text-danger">Type at least one letter.</p> : null}
+          {askTerms ? (
+            <div className="mt-4">
+              <AgeTerms
+                id="gate-terms"
+                checked={terms}
+                onChange={(v) => {
+                  setTerms(v);
+                  setTermsInvalid(false);
+                }}
+                invalid={termsInvalid}
+              />
+            </div>
+          ) : null}
           <Button type="submit" variant="primary" size="lg" className="mt-[18px] w-full">
             Join room
           </Button>
@@ -147,7 +176,10 @@ export function RoomPage() {
 function RoomPageFor({ raw }: { raw: string }) {
   const location = useLocation();
   const code = normalizeRoomCode(raw);
-  const [name, setName] = useState<string | null>(() => getDisplayName());
+  // a name and (once per browser) "18 or older + the terms" before the room opens
+  const [name, setName] = useState<string | null>(() =>
+    hasAcceptedTerms() ? getDisplayName() : null,
+  );
   const [state] = useState(() => readState(location.state));
 
   // Creation details are used once; a reload must not try to create the room again.
@@ -176,6 +208,7 @@ function RoomPageFor({ raw }: { raw: string }) {
     return (
       <JoinGate
         code={code}
+        initialName={getDisplayName() ?? ''}
         onJoin={(n) => {
           setName(saveDisplayName(n));
         }}
