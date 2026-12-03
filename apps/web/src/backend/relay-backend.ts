@@ -11,6 +11,7 @@ import {
   readTouchResult,
   toBase64,
   type ActionResult,
+  type ContactInput,
   type JoinResult,
   type RoomBackend,
   type RoomInfo,
@@ -53,6 +54,20 @@ export class RelayBackend implements RoomBackend {
   async touch(roomId: string): Promise<TouchResult> {
     const res = await this.call('touch_room', { room: roomId });
     return res === null ? { ok: false, reason: 'offline' } : readTouchResult(res);
+  }
+
+  async acceptTerms(version: string): Promise<ActionResult> {
+    const res = await this.call('accept_terms', { version });
+    return res === null ? { ok: false, reason: 'offline' } : readActionResult(res);
+  }
+
+  async submitContact(input: ContactInput): Promise<ActionResult> {
+    const res = await this.call('submit_contact', { ...input });
+    return res === null ? { ok: false, reason: 'offline' } : readActionResult(res);
+  }
+
+  noteSend(roomId: string): void {
+    void this.call('note_send', { room: roomId });
   }
 
   leave(roomId: string, state?: Uint8Array): void {

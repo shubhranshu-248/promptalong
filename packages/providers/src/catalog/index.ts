@@ -159,21 +159,19 @@ export const WEBLLM_MODELS: readonly ModelInfo[] = [
 
 export const OLLAMA_SUGGESTED_MODEL = 'llama3.2';
 
-export const MOCK_MODELS: readonly ModelInfo[] = [
-  {
-    id: 'mock-pitch-coach',
-    label: 'Demo model (scripted)',
-    contextWindow: 1_048_576,
-    tokenizer: 'approx',
-    free: true,
-  },
-];
-
+/**
+ * The models people can pick. The scripted test model ('mock') is not one of them: it exists only
+ * for automated tests (see `allowTestModel`), so the site never offers or ships it.
+ */
 export const CATALOG: Record<ProviderKind, readonly ModelInfo[]> = {
-  mock: MOCK_MODELS,
+  mock: [],
   byok: ENDPOINTS.flatMap((e) => e.models),
   webllm: WEBLLM_MODELS,
   ollama: [],
 };
 
-export const DEFAULT_MODEL = { kind: 'mock', model: 'mock-pitch-coach' } as const;
+/** A new room's model: free, no key, runs in the browser (ADR-013: no demo model on the site). */
+export const DEFAULT_MODEL = {
+  kind: 'webllm',
+  model: 'Qwen2.5-0.5B-Instruct-q4f16_1-MLC',
+} as const;

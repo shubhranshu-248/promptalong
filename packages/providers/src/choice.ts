@@ -3,18 +3,38 @@ import type { ModelInfo, ProviderKind, RoomModelChoice } from './types';
 
 const KINDS = new Set<ProviderKind>(['mock', 'byok', 'webllm', 'ollama']);
 
+/** The scripted model automated tests use (it is never offered on the site). */
+export const TEST_MODEL = { kind: 'mock', model: 'mock-pitch-coach' } as const;
+const TEST_CONTEXT_WINDOW = 1_048_576;
+
+let testModel = false;
+
+/**
+ * Automated tests only: the scripted test model becomes allowed and the default. Off on the site,
+ * where a room saved with it falls back to DEFAULT_MODEL.
+ */
+export function allowTestModel(on: boolean): void {
+  testModel = on;
+}
+
+/** The model a new room starts with. */
+export function defaultModel(): RoomModelChoice {
+  return testModel ? { ...TEST_MODEL } : { ...DEFAULT_MODEL };
+}
+
 /** Validates a model choice read from the room document (it comes from the network). */
 export function readModelChoice(value: unknown): RoomModelChoice {
-  if (typeof value !== 'object' || value === null) return { ...DEFAULT_MODEL };
+  if (typeof value !== 'object' || value === null) return defaultModel();
   const v = value as Record<string, unknown>;
-  if (typeof v.kind !== 'string' || !KINDS.has(v.kind as ProviderKind)) return { ...DEFAULT_MODEL };
+  if (typeof v.kind !== 'string' || !KINDS.has(v.kind as ProviderKind)) return defaultModel();
+  if (v.kind === 'mock' && !testModel) return defaultModel();
   if (typeof v.model !== 'string' || v.model.length === 0 || v.model.length > 200) {
-    return { ...DEFAULT_MODEL };
+    return defaultModel();
   }
   const kind = v.kind as ProviderKind;
   const choice: RoomModelChoice = { kind, model: v.model };
   if (kind === 'byok') {
-    if (typeof v.endpoint !== 'string' || !findEndpoint(v.endpoint)) return { ...DEFAULT_MODEL };
+    if (typeof v.endpoint !== 'string' || !findEndpoint(v.endpoint)) return defaultModel();
     choice.endpoint = v.endpoint;
   }
   if (typeof v.setBy === 'string' && v.setBy.length <= 64) choice.setBy = v.setBy;
@@ -25,12 +45,12 @@ export function sameChoice(a: RoomModelChoice, b: RoomModelChoice): boolean {
   return a.kind === b.kind && a.model === b.model && a.endpoint === b.endpoint;
 }
 
-/** "Demo model", "OpenRouter · Llama 3.3 70B (free)", "In your browser · Qwen …", "Ollama · llama3.2". */
+/** "Test model", "OpenRouter · Llama 3.3 70B (free)", "In your browser · Qwen …", "Ollama · llama3.2". */
 export function modelLabel(choice: RoomModelChoice, short = false): string {
   const model = CATALOG[choice.kind].find((m) => m.id === choice.model);
   switch (choice.kind) {
     case 'mock':
-      return short ? 'Demo' : 'Demo model';
+      return short ? 'Test' : 'Test model';
     case 'byok': {
       const endpoint = findEndpoint(choice.endpoint);
       const name = model?.label ?? choice.model;
@@ -58,6 +78,7 @@ export const DEFAULT_CONTEXT_WINDOW = 131_072;
 
 /** The context window and token counting of the room's model. Unknown models get 131,072. */
 export function modelLimits(choice: RoomModelChoice): ModelLimits {
+  if (choice.kind === 'mock') return { contextWindow: TEST_CONTEXT_WINDOW, counting: 'estimate' };
   const models =
     choice.kind === 'byok' ? findEndpoint(choice.endpoint)?.models : CATALOG[choice.kind];
   const model = models?.find((m) => m.id === choice.model);

@@ -1,10 +1,20 @@
-import { MOCK_MODELS } from './catalog/index';
 import { ProviderError } from './errors';
 import { approxTokens, sleep } from './streams';
 import type { ChatRequest, ModelInfo, Provider, StreamChunk } from './types';
 
+/** The scripted test model: automated tests only, never offered on the site. */
+export const MOCK_MODELS: readonly ModelInfo[] = [
+  {
+    id: 'mock-pitch-coach',
+    label: 'Test model (scripted)',
+    contextWindow: 1_048_576,
+    tokenizer: 'approx',
+    free: true,
+  },
+];
+
 /**
- * The demo model: scripted answers, no network, no key. The same request always produces the same
+ * The scripted test model: scripted answers, no network, no key. The same request always produces the same
  * chunks (same text, same split), so every test run and every demo looks the same.
  *
  * Three prompt prefixes exist for demos and tests: "/fail" answers with a rate-limit error,

@@ -4,8 +4,8 @@
 one prompt with live cursors, one person presses Send, and everyone watches the same AI answer
 stream in.
 
-- Live: [promptalong.vercel.app](https://promptalong.vercel.app) - the
-  [demo](https://promptalong.vercel.app/demo) needs no sign-up and no key
+- Live: [promptalong.vercel.app](https://promptalong.vercel.app) - no sign-up, and the
+  in-browser model needs no key
 - Team: Shubhranshu Sahu and Sidak Kaur Gurpreet Singh Sachdev - product, design, architecture, code,
   tests, deployment
 - Built: November 2026
@@ -85,11 +85,11 @@ checks the caller and answers `{ ok, reason }`. Live messages go over a private 
 people with a seat can join. The rules are tested in CI against an in-process Postgres, and against
 a real local Supabase stack before release.
 
-**A demo that shows everything without a server.** The live demo is a real room that exists only
-in the page: three scripted teammates and the visitor are each a full room session on an in-page
-channel, so it runs the same sync, authorship, context, branch and stream code as a real room -
-with zero network requests. It went from a Lighthouse mobile score of 77 to 88 by drawing a light
-first view while the editor code loads and letting the teammates join when the page is idle.
+**Public pages built ahead of time.** The first version had a live demo room with scripted
+teammates. It was later replaced (December 2026) by public pages rendered to HTML at build time:
+the home page, About and the legal pages arrive finished, with structured data for search engines,
+and the app takes them over without drawing them again. Rooms start from a separate shell that
+preloads the room's code.
 
 **Security headers that are tested, not hoped for.** The production Content-Security-Policy only
 allows scripts from the site itself and connections to Supabase and the model providers. The

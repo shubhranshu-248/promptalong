@@ -7,11 +7,26 @@ export interface Person {
 }
 
 /** A new browser context (like a separate laptop) with a display name already saved. */
-export async function person(browser: Browser, name: string): Promise<Person> {
+/** The terms version the app asks about (apps/web/src/site/terms.ts). */
+export const TERMS_VERSION = '2026-12-03';
+
+/**
+ * A person with their own browser. They have a name and already confirmed "18 or older + the
+ * terms" unless `terms` is false (the tests of that step).
+ */
+export async function person(
+  browser: Browser,
+  name: string,
+  options: { terms?: boolean } = {},
+): Promise<Person> {
   const context = await browser.newContext();
-  await context.addInitScript((n) => {
-    window.localStorage.setItem('promptalong:name', n);
-  }, name);
+  await context.addInitScript(
+    ([n, version]) => {
+      window.localStorage.setItem('promptalong:name', n);
+      if (version) window.localStorage.setItem('promptalong:terms', version);
+    },
+    [name, options.terms === false ? '' : TERMS_VERSION] as const,
+  );
   const page = await context.newPage();
   return { context, page, name };
 }

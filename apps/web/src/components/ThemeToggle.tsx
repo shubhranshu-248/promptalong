@@ -36,7 +36,12 @@ const Moon = () => (
 
 /** Switches between light and dark (the choice is kept on this device). */
 export function ThemeToggle({ className }: { className?: string }) {
-  const theme = useSyncExternalStore(onThemeChange, () => currentTheme());
+  // (pages built ahead of time are drawn in the light theme; the browser then shows the real one)
+  const theme = useSyncExternalStore(
+    onThemeChange,
+    () => currentTheme(),
+    () => 'light' as const,
+  );
   const next = theme === 'dark' ? 'light' : 'dark';
   return (
     <button

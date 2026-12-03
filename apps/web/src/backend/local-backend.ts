@@ -49,6 +49,19 @@ export class LocalBackend implements RoomBackend {
     return Promise.resolve(NO_SERVER);
   }
 
+  acceptTerms(): Promise<ActionResult> {
+    // nothing to record without a server: the tickbox itself is the record on this device
+    return Promise.resolve({ ok: true });
+  }
+
+  submitContact(): Promise<ActionResult> {
+    return Promise.resolve(NO_SERVER);
+  }
+
+  noteSend(): void {
+    // no server, no numbers
+  }
+
   endRoom(): Promise<ActionResult> {
     return Promise.resolve(NO_SERVER);
   }

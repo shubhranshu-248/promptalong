@@ -8,8 +8,7 @@
 Like a sing-along, but for AI.</p>
 
 <p align="center">
-  <a href="https://promptalong.vercel.app/demo"><strong>Try the live demo</strong></a> ·
-  <a href="https://promptalong.vercel.app">Start a room</a> ·
+  <a href="https://promptalong.vercel.app"><strong>Start a room</strong></a> ·
   <a href="docs/case-study.md">Case study</a> ·
   <a href="docs/architecture.md">Architecture</a>
 </p>
@@ -22,10 +21,11 @@ Student teams, hackathon teams and study groups usually work on separate machine
 AI accounts, copy-pasting prompts and answers back and forth. PromptAlong gives them one shared
 prompt, one shared answer and one shared history.
 
-![The live demo: three teammates write one prompt together, one of them presses Send and the answer streams in for everyone](docs/media/demo.gif)
+![Three teammates write one prompt together, one of them presses Send and the answer streams in for everyone](docs/media/demo.gif)
 
-<sub>The live demo at <a href="https://promptalong.vercel.app/demo">/demo</a>: three scripted
-teammates and you, in a room that lives only in your browser. No sign-up, no key.</sub>
+Every room starts with **General**, a plain group chat (replies, reactions, @mentions, no AI) to
+agree on the plan, and a session named after the room for the shared prompt. The host can add
+private sessions, hand the room over, lock it and end it.
 
 ## What makes it different
 
@@ -35,8 +35,8 @@ teammates and you, in a room that lives only in your browser. No sign-up, no key
    merge the conversation like code.
 3. **Context transparency** - everyone attaches their own context, and a panel shows exactly
    what the model will receive, byte for byte, with a live token budget.
-4. **Any model, zero cost** - a scripted demo model, your own key (kept in your browser), a model
-   running in your browser (WebGPU), or one running on your laptop (Ollama).
+4. **Any model, zero cost** - a free model running in your browser (WebGPU), your own key (kept
+   in your browser), or one running on your laptop (Ollama).
 
 ### Two people, one room
 
@@ -91,7 +91,8 @@ docs/               architecture, case study, runbooks
   Chromium, Firefox and WebKit with two to nine separate browsers per test: people typing at the
   same spot at once, a network cut and reconnect, one Send seen by everyone, a model key that
   never leaves its browser, the panel's payload equal to the request body, branch / fork / merge,
-  room rules, the live demo, and axe accessibility checks on every page.
+  room rules and the General chat, the public pages built ahead of time, and axe accessibility
+  checks on every page.
 - Every end-to-end test runs under the production Content-Security-Policy.
 - Budgets: first-load JavaScript 104.5 KB gzip (limit 200), keystroke to another screen under
   300 ms, a streamed token on every screen under 1 s, Lighthouse 88-100.
@@ -136,7 +137,19 @@ Your model key never leaves your browser: it is not synced to other people, not 
 PromptAlong server, and not logged. Only your browser talks to the model provider you choose.
 No table in the database has a column for a key.
 
-The live demo runs entirely in your browser: nothing in it is sent anywhere or saved.
+Rooms close after 5 days without use and are deleted 30 days later. The full policy, the terms
+and the acceptable-use rules are on the site: [/privacy](https://promptalong.vercel.app/privacy),
+[/terms](https://promptalong.vercel.app/terms),
+[/acceptable-use](https://promptalong.vercel.app/acceptable-use).
+
+## Fast and findable
+
+The public pages (home, about, the legal pages, contact) are built into finished HTML at build
+time (`apps/web/scripts/prerender.mjs`): the text is there before any JavaScript runs, with its
+own title, description, canonical address, link-preview tags and structured data, plus
+`sitemap.xml` and `robots.txt`. The app then takes the page over without drawing it again. Rooms
+and the lobby start from a separate shell that search engines are told to skip and that preloads
+the room's code.
 
 Anyone with a room's code can join it until the host locks it. People in a room can read
 everything in it, so do not paste secrets into a shared prompt.

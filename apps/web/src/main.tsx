@@ -1,10 +1,14 @@
+import { allowTestModel } from '@promptalong/providers';
 import { StrictMode } from 'react';
-import { createRoot } from 'react-dom/client';
+import { createRoot, hydrateRoot } from 'react-dom/client';
+import { createBrowserRouter, matchRoutes, type HydrationState } from 'react-router';
 import { RouterProvider } from 'react-router/dom';
-import { router } from './router';
+import { routes } from './router';
 import { applyThemePreference } from './theme';
 import './styles/app.css';
 
+// test builds only: the scripted test model (removed from the site's own build)
+if (__TEST_MODEL__) allowTestModel(true);
 applyThemePreference();
 // "Same as device": follow the device when its setting changes
 window.matchMedia('(prefers-color-scheme: dark)').addEventListener('change', () => {
@@ -14,8 +18,48 @@ window.matchMedia('(prefers-color-scheme: dark)').addEventListener('change', () 
 const root = document.getElementById('root');
 if (!root) throw new Error('Missing #root element');
 
-createRoot(root).render(
-  <StrictMode>
-    <RouterProvider router={router} />
-  </StrictMode>,
-);
+/**
+ * Public pages arrive as finished HTML (built ahead of time, for speed and search engines) with
+ * their route data in <script id="pa-data" type="application/json">: the app takes over that
+ * HTML instead of drawing it again. Every other page (rooms, the lobby) starts from an empty shell.
+ */
+interface PageData {
+  path: string;
+  hydration: HydrationState;
+}
+
+function pageData(): PageData | null {
+  const el = document.getElementById('pa-data');
+  if (!el?.textContent) return null;
+  try {
+    const data = JSON.parse(el.textContent) as PageData;
+    return data.path === window.location.pathname ? data : null;
+  } catch {
+    return null;
+  }
+}
+
+const data = root.hasChildNodes() ? pageData() : null;
+if (data) {
+  // the page's own code must be loaded before the app takes over its HTML
+  await Promise.all(
+    (matchRoutes(routes, window.location) ?? []).map(async ({ route }) => {
+      if (typeof route.lazy !== 'function') return;
+      const loaded = await route.lazy();
+      Object.assign(route, { ...loaded, lazy: undefined });
+    }),
+  );
+  hydrateRoot(
+    root,
+    <StrictMode>
+      <RouterProvider router={createBrowserRouter(routes, { hydrationData: data.hydration })} />
+    </StrictMode>,
+  );
+} else {
+  root.replaceChildren();
+  createRoot(root).render(
+    <StrictMode>
+      <RouterProvider router={createBrowserRouter(routes)} />
+    </StrictMode>,
+  );
+}

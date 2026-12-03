@@ -12,7 +12,6 @@ export {
   CATALOG,
   DEFAULT_MODEL,
   ENDPOINTS,
-  MOCK_MODELS,
   OLLAMA_SUGGESTED_MODEL,
   WEBLLM_MODELS,
   findEndpoint,
@@ -27,7 +26,7 @@ export {
   type ProviderErrorCode,
 } from './errors';
 export { approxTokens, ndjson, sseData, sleep } from './streams';
-export { MockProvider, mockAnswer, mockChunks, type MockOptions } from './mock';
+export { MOCK_MODELS, MockProvider, mockAnswer, mockChunks, type MockOptions } from './mock';
 export { ByokProvider, parseChunk, type ByokOptions } from './byok';
 export {
   OLLAMA_MAX_CONTEXT,
@@ -40,6 +39,9 @@ export {
 export { WebLlmProvider, type LoadProgress, type WebLlmEngine, type WebLlmLoader } from './webllm';
 export {
   DEFAULT_CONTEXT_WINDOW,
+  TEST_MODEL,
+  allowTestModel,
+  defaultModel,
   modelLabel,
   modelLimits,
   readModelChoice,

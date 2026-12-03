@@ -19,6 +19,9 @@ describe('schema', () => {
        where n.nspname = 'public' and c.relkind = 'r' order by c.relname`,
     );
     expect(tables.map((t) => t.relname)).toEqual([
+      'contact_messages',
+      'legal_page_versions',
+      'legal_pages',
       'room_events_rl',
       'room_members',
       'room_snapshots',
@@ -26,6 +29,8 @@ describe('schema', () => {
       'session_members',
       'session_snapshots',
       'sessions',
+      'site_counters',
+      'terms_acceptance',
     ]);
     expect(tables.every((t) => t.relrowsecurity)).toBe(true);
     const columns = await db.admin<{ column_name: string }>(

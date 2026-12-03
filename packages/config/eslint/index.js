@@ -14,6 +14,8 @@ export function createConfig({ tsconfigRootDir }) {
       ignores: [
         '**/dist/**',
         '**/dist-e2e/**',
+        '**/dist-ssr/**',
+        '**/dist-e2e-ssr/**',
         '**/coverage/**',
         '**/node_modules/**',
         'e2e/test-results/**',

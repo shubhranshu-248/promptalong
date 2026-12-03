@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import type { AccessFailure, RoomBackend, RoomInfo } from '../backend';
+import { recordTerms } from '../site/terms';
 import { safeStorage } from './storage';
 
 export type RoomAccessState =
@@ -83,6 +84,7 @@ export function useRoomAccess(
       if (res.ok) {
         const seat = { room: res.room, uid: res.uid, slot: res.slot };
         if (backend.server) rememberSeat(code, seat);
+        recordTerms(backend);
         setState({ status: 'open', ...seat });
         return;
       }

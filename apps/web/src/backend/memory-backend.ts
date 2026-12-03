@@ -2,6 +2,7 @@ import { MemoryHub, type Transport } from '@promptalong/core';
 import type {
   ActionFailure,
   ActionResult,
+  ContactInput,
   JoinResult,
   RoomBackend,
   RoomInfo,
@@ -47,6 +48,10 @@ interface StoredRoom {
 export class MemoryServer {
   readonly rooms = new Map<string, StoredRoom>();
   online = true;
+  /** terms accepted ("uid:version"), contact messages and counted sends */
+  readonly accepted = new Set<string>();
+  readonly contact: ContactInput[] = [];
+  sends = 0;
   /** the server's clock (tests move it forward) */
   now: () => number = () => Date.now();
   private next = 1;
@@ -289,6 +294,21 @@ export class MemoryBackend implements RoomBackend {
       room.info.sessionsRev += 1;
       return null;
     });
+  }
+
+  acceptTerms(version: string): Promise<ActionResult> {
+    this.world.accepted.add(`${this.me}:${version}`);
+    return Promise.resolve({ ok: true });
+  }
+
+  submitContact(input: ContactInput): Promise<ActionResult> {
+    if (!this.world.online) return Promise.resolve({ ok: false, reason: 'offline' });
+    this.world.contact.push({ ...input });
+    return Promise.resolve({ ok: true });
+  }
+
+  noteSend(): void {
+    this.world.sends += 1;
   }
 
   endRoom(roomId: string): Promise<ActionResult> {

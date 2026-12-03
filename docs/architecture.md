@@ -6,19 +6,19 @@ design decisions; each section names the part of the code that owns it.
 
 ## Stack
 
-| Layer         | Choice                                                                                      |
-| ------------- | ------------------------------------------------------------------------------------------- |
-| Workspace     | pnpm workspaces (`apps/*`, `packages/*`)                                                    |
-| Language      | TypeScript, strict (`strict`, `noUncheckedIndexedAccess`, `exactOptionalPropertyTypes`)     |
-| App           | Vite + React 19, React Router with lazy routes (`/`, `/new`, `/r/:code`, `/demo`, `/about`) |
-| Styling       | Tailwind CSS v4 on top of CSS variables generated from `packages/ui/src/tokens/tokens.json` |
-| UI primitives | Radix UI (added with the first dialogs and menus)                                           |
-| Shared state  | Yjs (CRDT) + y-protocols awareness, y-indexeddb for local persistence                       |
-| Prompt editor | TipTap (ProseMirror) + y-prosemirror                                                        |
-| Backend       | Supabase free tier: Realtime broadcast, Postgres with row-level security, anonymous auth    |
-| Hosting       | Vercel Hobby, static build with an SPA rewrite                                              |
-| Tests         | Vitest, Testing Library, Playwright (several browser contexts per test), axe-core           |
-| Fonts         | Space Grotesk, Inter, JetBrains Mono, self-hosted via @fontsource (SIL OFL 1.1)             |
+| Layer         | Choice                                                                                                                                               |
+| ------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Workspace     | pnpm workspaces (`apps/*`, `packages/*`)                                                                                                             |
+| Language      | TypeScript, strict (`strict`, `noUncheckedIndexedAccess`, `exactOptionalPropertyTypes`)                                                              |
+| App           | Vite + React 19, React Router with lazy routes (`/`, `/new`, `/r/:code`, `/about`, legal pages, `/contact`); public pages pre-rendered at build time |
+| Styling       | Tailwind CSS v4 on top of CSS variables generated from `packages/ui/src/tokens/tokens.json`                                                          |
+| UI primitives | Radix UI (added with the first dialogs and menus)                                                                                                    |
+| Shared state  | Yjs (CRDT) + y-protocols awareness, y-indexeddb for local persistence                                                                                |
+| Prompt editor | TipTap (ProseMirror) + y-prosemirror                                                                                                                 |
+| Backend       | Supabase free tier: Realtime broadcast, Postgres with row-level security, anonymous auth                                                             |
+| Hosting       | Vercel Hobby, static build with an SPA rewrite                                                                                                       |
+| Tests         | Vitest, Testing Library, Playwright (several browser contexts per test), axe-core                                                                    |
+| Fonts         | Space Grotesk, Inter, JetBrains Mono, self-hosted via @fontsource (SIL OFL 1.1)                                                                      |
 
 Everything runs on free tiers. Dependencies are limited to permissive licences, checked in CI by
 `scripts/check-licenses.mjs`.
@@ -89,7 +89,9 @@ interface Provider {
 }
 ```
 
-- **Mock**: scripted, deterministic streams with no network. Default for the public demo and tests.
+- **Mock**: scripted, deterministic streams with no network, for automated tests only. Builds for
+  tests include it (`VITE_TEST_MODEL=1`); the site's own build does not. New rooms start with the
+  smallest in-browser model.
 - **Bring your own key**: OpenAI-compatible streaming over `fetch`, from the browser straight to
   the chosen provider.
 - **In-browser**: a WebGPU model, lazy-loaded and run in a worker.
@@ -200,16 +202,15 @@ Any branch exports as Markdown (readable) or JSON (prompt segments with authors,
 request hash, the branch tree), with or without context and author names. It is built in the
 browser from the room document, which never holds a model key.
 
-## Live demo
+## Public pages
 
-`/demo` opens a room that exists only in the page (`apps/web/src/demo`). Three scripted teammates
-and the visitor are each a full room session on an in-page channel (the same `MemoryHub` the unit
-tests use), so the demo runs the real sync, authorship, context, branch and stream code - but no
-server, no relay and no model account are involved, and nothing is saved. The teammates type into
-the shared prompt letter by letter (word by word with reduced motion) with their own author marks
-and carets, add and exclude context, start a branch and press Send with the demo model; turn 3 is
-left in the prompt for the visitor. The room's model cannot be changed in the demo, so no key
-stored in the visitor's browser can be used by a scripted person. Replay starts an empty room.
+There is no live demo (removed in Phase 13, ADR-013). The home page, About, the Terms of Service,
+the Privacy Policy, the Acceptable Use Policy and Contact are rendered to HTML at build time with
+React Router's static handler (`src/entry-server.tsx`, `scripts/prerender.mjs`); each file carries
+its route data, and `main.tsx` hydrates it after loading the matched route's code. The legal pages'
+text lives in the database (`legal_pages`, read with `list_legal_pages()` during the build; the
+repository copy in `apps/web/content/legal` is the fallback and the first version). The home page's
+live strip reads aggregate counts from `public_stats()`; Sends are counted by `note_send()`.
 
 ## Answers
 

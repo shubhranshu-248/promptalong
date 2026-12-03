@@ -155,7 +155,6 @@ function useCopied(): [boolean, (text: string) => void] {
 export function Sidebar({
   open,
   onClose,
-  demo,
   ended = false,
   code,
   people,
@@ -174,7 +173,6 @@ export function Sidebar({
 }: {
   open: boolean;
   onClose: () => void;
-  demo: boolean;
   /** the room has ended: nobody new can join, so no invite */
   ended?: boolean;
   code: string;
@@ -256,11 +254,7 @@ export function Sidebar({
       </div>
 
       <div className="flex min-h-0 flex-1 flex-col gap-5 overflow-y-auto px-3 pt-4 pb-3">
-        {demo ? (
-          <p className="rounded-xl bg-surface-2 px-3 py-3 text-xs leading-relaxed text-text-muted">
-            This demo room lives only in your browser. Start your own room to invite your team.
-          </p>
-        ) : ended ? (
+        {ended ? (
           <p
             className="rounded-xl bg-surface-2 px-3 py-3 text-xs leading-relaxed text-text-muted"
             data-testid="invite-ended"
