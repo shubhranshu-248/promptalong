@@ -6,12 +6,12 @@
   "type": "module",
   "scripts": {
     "dev": "vite",
-    "build": "tsc -p tsconfig.json && vite build",
+    "build": "tsc -p tsconfig.json && vite build && vite build --ssr src/entry-server.tsx --outDir dist-ssr && node scripts/prerender.mjs dist dist-ssr",
     "preview": "vite preview --port 4173 --strictPort",
     "typecheck": "tsc -p tsconfig.json",
     "test": "vitest run",
-    "build:e2e": "VITE_REALTIME=relay VITE_RELAY_URL=ws://localhost:8787 tsc -p tsconfig.json && VITE_REALTIME=relay VITE_RELAY_URL=ws://localhost:8787 vite build --outDir dist-e2e",
-    "build:e2e:supabase": "VITE_REALTIME=supabase tsc -p tsconfig.json && VITE_REALTIME=supabase vite build --outDir dist-e2e",
+    "build:e2e": "VITE_REALTIME=relay VITE_RELAY_URL=ws://localhost:8787 tsc -p tsconfig.json && VITE_TEST_MODEL=1 VITE_REALTIME=relay VITE_RELAY_URL=ws://localhost:8787 vite build --outDir dist-e2e && VITE_TEST_MODEL=1 VITE_REALTIME=relay vite build --ssr src/entry-server.tsx --outDir dist-e2e-ssr && node scripts/prerender.mjs dist-e2e dist-e2e-ssr",
+    "build:e2e:supabase": "VITE_REALTIME=supabase tsc -p tsconfig.json && VITE_TEST_MODEL=1 VITE_REALTIME=supabase vite build --outDir dist-e2e && VITE_TEST_MODEL=1 VITE_REALTIME=supabase vite build --ssr src/entry-server.tsx --outDir dist-e2e-ssr && node scripts/prerender.mjs dist-e2e dist-e2e-ssr",
     "preview:e2e": "vite preview --outDir dist-e2e --port 4173 --strictPort"
   },
   "dependencies": {

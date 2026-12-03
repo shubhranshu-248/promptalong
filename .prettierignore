@@ -6,3 +6,6 @@ e2e/playwright-report
 *.svg
 packages/ui/src/styles/tokens.css
 dist-e2e
+dist-ssr
+dist-e2e-ssr
+apps/web/content/legal

@@ -1,6 +1,7 @@
 import tailwindcss from '@tailwindcss/vite';
 import react from '@vitejs/plugin-react';
-import { readFileSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
+import { join } from 'node:path';
 import type { Plugin } from 'vite';
 import { defineConfig } from 'vitest/config';
 
@@ -37,6 +38,48 @@ function productionHeaders(): Record<string, string> {
  */
 const SITE_URL = (process.env.VITE_SITE_URL ?? 'https://promptalong.vercel.app').replace(/\/$/, '');
 
+/**
+ * `vite preview` serves the built site the way Vercel does (vercel.json): pages built ahead of
+ * time by name ("/about" -> about.html), rooms and the lobby from app.html, /demo moved home, and
+ * the 404 page for anything else.
+ */
+function previewLikeVercel(): Plugin {
+  return {
+    name: 'promptalong-preview-routes',
+    configurePreviewServer(server) {
+      const outDir = server.config.build.outDir;
+      server.middlewares.use((req, res, next) => {
+        const path = (req.url ?? '/').split('?')[0] ?? '/';
+        if (path === '/demo') {
+          res.statusCode = 301;
+          res.setHeader('location', '/');
+          res.end();
+          return;
+        }
+        if (path === '/' || path.includes('.') || path.startsWith('/@')) {
+          next();
+          return;
+        }
+        if (path === '/new' || path.startsWith('/r/')) {
+          req.url = '/app.html';
+          next();
+          return;
+        }
+        const page = `${path.replace(/\/$/u, '')}.html`;
+        if (existsSync(join(outDir, page))) {
+          req.url = page;
+          next();
+          return;
+        }
+        res.statusCode = 404;
+        res.setHeader('content-type', 'text/html; charset=utf-8');
+        for (const [k, v] of Object.entries(productionHeaders())) res.setHeader(k, v);
+        res.end(readFileSync(join(outDir, '404.html')));
+      });
+    },
+  };
+}
+
 function siteMeta(): Plugin {
   return {
     name: 'promptalong-site-meta',
@@ -44,13 +87,22 @@ function siteMeta(): Plugin {
   };
 }
 
+/**
+ * Builds for automated tests (VITE_TEST_MODEL=1, and every unit test) include the scripted test
+ * model; the site's own build does not contain it at all (ADR-013).
+ */
+const TEST_MODEL = process.env.VITE_TEST_MODEL === '1' || process.env.VITEST === 'true';
+
 export default defineConfig({
-  plugins: [react(), tailwindcss(), siteMeta()],
+  define: { __TEST_MODEL__: JSON.stringify(TEST_MODEL), __SITE_URL__: JSON.stringify(SITE_URL) },
+  plugins: [react(), tailwindcss(), siteMeta(), previewLikeVercel()],
   server: { port: 5173, strictPort: true },
   preview: { port: 4173, strictPort: true, headers: productionHeaders() },
   build: {
     target: 'es2022',
     sourcemap: true,
+    // scripts/prerender.mjs reads it to preload the room's code from app.html
+    manifest: true,
   },
   test: {
     environment: 'jsdom',

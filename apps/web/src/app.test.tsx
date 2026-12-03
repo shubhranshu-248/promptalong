@@ -1,4 +1,4 @@
-import { render, screen } from '@testing-library/react';
+import { fireEvent, render, screen, within } from '@testing-library/react';
 import { createMemoryRouter, RouterProvider } from 'react-router';
 import { routes } from './router';
 import { applyTheme, systemTheme } from './theme';
@@ -16,20 +16,36 @@ describe('landing page', () => {
     );
     for (const link of screen.getAllByRole('link', { name: 'Start a room' }))
       expect(link).toHaveAttribute('href', '/new');
-    expect(screen.getByRole('link', { name: 'Try the live demo' })).toHaveAttribute(
+    expect(screen.getByRole('link', { name: 'Join with a code' })).toHaveAttribute(
       'href',
-      '/demo',
+      '/new#join',
     );
-    expect(screen.getByRole('link', { name: 'Join with code' })).toBeInTheDocument();
+    // no live demo and no demo model anywhere (ADR-013)
+    expect(screen.queryByRole('link', { name: /demo/iu })).toBeNull();
+    expect(screen.queryByText(/demo model/iu)).toBeNull();
   });
 
-  it('lists the four differences, three use cases and a demo CTA', () => {
+  it('features, how it works, who it is for, questions and the live numbers', () => {
     renderAt('/');
     expect(screen.getByRole('region', { name: 'What makes it different' })).toBeInTheDocument();
-    expect(screen.getByRole('region', { name: 'Who it is for' })).toBeInTheDocument();
-    expect(screen.getByRole('region', { name: 'See it in action' })).toBeInTheDocument();
-    expect(screen.getAllByRole('heading', { level: 2 })).toHaveLength(8);
+    expect(screen.getByRole('region', { name: 'How a room works' })).toBeInTheDocument();
+    expect(screen.getByRole('region', { name: 'Questions' })).toBeInTheDocument();
+    expect(screen.getByRole('region', { name: 'PromptAlong right now' })).toBeInTheDocument();
+    expect(screen.getAllByRole('heading', { level: 3 })).toHaveLength(10);
     expect(screen.queryByText(/branch/iu)).toBeNull();
+  });
+
+  it('the footer links to the legal pages and the contact page', () => {
+    renderAt('/');
+    const site = screen.getByRole('navigation', { name: 'Site' });
+    for (const [name, href] of [
+      ['Terms', '/terms'],
+      ['Privacy', '/privacy'],
+      ['Acceptable use', '/acceptable-use'],
+      ['Contact', '/contact'],
+    ] as const) {
+      expect(within(site).getByRole('link', { name })).toHaveAttribute('href', href);
+    }
   });
 
   it('the home page keeps the credit line on screen; other pages have it in the footer', async () => {
@@ -58,6 +74,38 @@ describe('routes', () => {
     expect(
       await screen.findByRole('heading', { name: 'That code does not look right' }),
     ).toBeInTheDocument();
+  });
+
+  it('/demo goes home', async () => {
+    renderAt('/demo');
+    expect(await screen.findByRole('heading', { level: 1 })).toHaveTextContent('Everyone prompts.');
+  });
+
+  it('a legal page shows its text with the date it was last updated', async () => {
+    globalThis.__PA_LEGAL__ = {
+      privacy: {
+        slug: 'privacy',
+        title: 'Privacy Policy',
+        body: '## Who is responsible\n\nRead the [terms](/terms) or write to [us](mailto:a@b.co).',
+        version: 2,
+        updatedAt: '2026-12-03T10:00:00.000Z',
+      },
+    };
+    renderAt('/privacy');
+    expect(await screen.findByRole('heading', { level: 1, name: 'Privacy Policy' })).toBeVisible();
+    expect(screen.getByRole('heading', { level: 2, name: 'Who is responsible' })).toBeVisible();
+    expect(screen.getByTestId('legal-updated')).toHaveTextContent('3 December 2026 · version 2');
+    // the site's own pages open in the same tab
+    expect(screen.getByRole('link', { name: 'terms' })).toHaveAttribute('href', '/terms');
+    expect(screen.getByRole('link', { name: 'terms' })).not.toHaveAttribute('target');
+    globalThis.__PA_LEGAL__ = undefined;
+  });
+
+  it('the contact page checks the form before sending', async () => {
+    renderAt('/contact');
+    fireEvent.click(await screen.findByTestId('contact-send'));
+    expect(screen.getByRole('alert')).toHaveTextContent('Add your name, an email');
+    expect(screen.getByText('Grievance Officer')).toBeVisible();
   });
 
   it('unknown paths show not found', () => {

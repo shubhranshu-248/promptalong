@@ -19,8 +19,8 @@ export function SiteNav() {
         PromptAlong
       </Link>
       <span className="flex-1" />
-      <Link to="/demo" className={link}>
-        Live demo
+      <Link to="/about" className={link}>
+        About
       </Link>
       <Link to="/new#join" className={link}>
         Join with code

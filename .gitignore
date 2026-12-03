@@ -17,3 +17,5 @@ apps/web/dist-e2e/
 # Supabase CLI local state
 supabase/.branches/
 supabase/.temp/
+apps/web/dist-ssr/
+apps/web/dist-e2e-ssr/
