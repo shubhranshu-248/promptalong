@@ -49,6 +49,10 @@ export class LocalBackend implements RoomBackend {
     return Promise.resolve(NO_SERVER);
   }
 
+  endRoom(): Promise<ActionResult> {
+    return Promise.resolve(NO_SERVER);
+  }
+
   deleteRoom(): Promise<ActionResult> {
     return Promise.resolve(NO_SERVER);
   }
@@ -65,7 +69,7 @@ export class LocalBackend implements RoomBackend {
     return new LocalOnlyTransport();
   }
 
-  // a room on this device has one session, "General", made by the page itself
+  // a room on this device has its two default sessions, made by the page itself
   listSessions(): Promise<SessionsResult> {
     return Promise.resolve(NO_SERVER);
   }
@@ -75,10 +79,6 @@ export class LocalBackend implements RoomBackend {
   }
 
   updateSession(): Promise<SessionResult> {
-    return Promise.resolve(NO_SERVER);
-  }
-
-  deleteSession(): Promise<ActionResult> {
     return Promise.resolve(NO_SERVER);
   }
 
@@ -99,7 +99,18 @@ export class LocalBackend implements RoomBackend {
   }
 
   private info(code: string, name: string): RoomInfo {
-    return { id: code, code, name, hostUid: '', locked: false, sessionsRev: 0 };
+    return {
+      id: code,
+      code,
+      name,
+      hostUid: '',
+      locked: false,
+      sessionsRev: 0,
+      lastActiveAt: null,
+      closedAt: null,
+      closedReason: null,
+      autoHostFrom: null,
+    };
   }
 
   private open(code: string, name: string): JoinResult {

@@ -30,6 +30,10 @@ describe('server answers', () => {
         hostUid: 'u-host',
         locked: false,
         sessionsRev: 0,
+        lastActiveAt: null,
+        closedAt: null,
+        closedReason: null,
+        autoHostFrom: null,
       },
       uid: 'u-me',
       slot: 3,
@@ -51,6 +55,7 @@ describe('server answers', () => {
       ['removed', 'removed'],
       ['rate_limited', 'rate-limited'],
       ['code_taken', 'code-taken'],
+      ['ended', 'ended'],
     ] as const) {
       expect(readJoinResult({ ok: false, reason: wire })).toMatchObject({ reason });
     }
@@ -247,6 +252,7 @@ describe('session answers', () => {
           roomId: row.room_id,
           name: 'Design',
           isDefault: false,
+          kind: 'prompt',
           members: ['u-a', 'u-b'],
           createdAt: row.created_at,
         },

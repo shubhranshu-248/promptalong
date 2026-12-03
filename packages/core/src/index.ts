@@ -14,3 +14,4 @@ export * from './history/index';
 export * from './context/index';
 export * from './export/index';
 export * from './provenance/index';
+export * from './chat/index';

@@ -1,6 +1,8 @@
 import * as Menu from '@radix-ui/react-dropdown-menu';
 import {
+  addContextItem,
   addPin,
+  chatContextItem,
   pinOf,
   removePin,
   cleanDisplayName,
@@ -8,6 +10,7 @@ import {
   promptFragment,
   removedPeople,
   setRoomModel,
+  type ChatMessageView,
   type PinView,
   type TurnView,
 } from '@promptalong/core';
@@ -46,6 +49,7 @@ import {
   type ThemePreference,
 } from '../theme';
 import { RoomBlocked } from './access';
+import { ChatView } from './ChatView';
 import { Composer } from './Composer';
 import { DialogShell, RenameDialog, ShareDialog } from './dialogs';
 import { CheckIcon, LinkIcon, MoreIcon, SidebarIcon } from './icons';
@@ -128,6 +132,7 @@ function RoomMenu({
   showAuthors,
   onShowAuthors,
   lock,
+  onEnd,
   onDelete,
 }: {
   /** omitted in the demo room (it cannot be joined) */
@@ -139,6 +144,9 @@ function RoomMenu({
   onShowAuthors: (show: boolean) => void;
   /** host of a room with a server: lock or unlock */
   lock?: { locked: boolean; toggle: () => void } | undefined;
+  /** host of an open room: end it for everyone */
+  onEnd?: (() => void) | undefined;
+  /** host: delete it now (an ended room is otherwise deleted 30 days later) */
   onDelete?: (() => void) | undefined;
 }) {
   const theme = useSyncExternalStore(onThemeChange, getThemePreference);
@@ -214,9 +222,18 @@ function RoomMenu({
           <Menu.Item className={cx(menuItem, 'text-danger')} onSelect={onLeave}>
             Leave room
           </Menu.Item>
+          {onEnd ? (
+            <Menu.Item
+              className={cx(menuItem, 'text-danger')}
+              onSelect={onEnd}
+              data-testid="menu-end-room"
+            >
+              End room for everyone…
+            </Menu.Item>
+          ) : null}
           {onDelete ? (
             <Menu.Item className={cx(menuItem, 'text-danger')} onSelect={onDelete}>
-              Delete room for everyone…
+              Delete room now…
             </Menu.Item>
           ) : null}
         </Menu.Content>
@@ -271,11 +288,11 @@ export function RoomFull({ name }: { name: string | null }) {
           aria-hidden="true"
           className="mx-auto mb-[18px] grid size-14 place-items-center rounded-full bg-surface-2 font-display text-[22px] font-bold"
         >
-          8
+          16
         </p>
         <h1 className="text-[26px] font-bold">This room is full</h1>
         <p className="mt-2.5 text-text-muted">
-          {name ? `"${name}"` : 'This room'} already has 8 people, the most a room can hold. Ask
+          {name ? `"${name}"` : 'This room'} already has 16 people, the most a room can hold. Ask
           someone to leave, or start your own room.
         </p>
         <div className="mt-6 flex flex-wrap justify-center gap-2.5">
@@ -486,11 +503,12 @@ function RoomWorkspace({
   const [exportOpen, setExportOpen] = useState(false);
   const [exportUsed, setExportUsed] = useState(false);
   const [confirm, setConfirm] = useState<
-    { kind: 'remove'; person: PersonView } | { kind: 'delete' } | null
+    { kind: 'remove'; person: PersonView } | { kind: 'delete' } | { kind: 'end' } | null
   >(null);
+  const [leaving, setLeaving] = useState(false);
+  const [quietSeen, setQuietSeen] = useState(false);
   const [accessNotice, setAccessNotice] = useState<string | null>(null);
   const [sessionDialog, setSessionDialog] = useState<{ editing: SessionView | null } | null>(null);
-  const [deleting, setDeleting] = useState<SessionView | null>(null);
   const [openPin, setOpenPin] = useState<PinView | null>(null);
   const [comparing, setComparing] = useState<TurnView | null>(null);
   const [searchOpen, setSearchOpen] = useState(false);
@@ -584,7 +602,23 @@ function RoomWorkspace({
   const me = snap.me;
   const host = snap.people.find((p) => p.host);
   const iAmHost = snap.settings?.hostPid === me.pid;
-  const canManage = snap.managed && iAmHost;
+  const closed = snap.closed;
+  // a closed room is read-only: no host powers either, except deleting it now
+  const canManage = snap.managed && iAmHost && closed === null;
+  // someone else became host (a hand-over, or the host dropped out): say so once
+  const hostPid = snap.settings?.hostPid ?? null;
+  const lastHost = useRef(hostPid);
+  useEffect(() => {
+    const before = lastHost.current;
+    lastHost.current = hostPid;
+    if (!before || !hostPid || before === hostPid) return;
+    const name = snap.roster[hostPid]?.name ?? 'Someone';
+    setAccessNotice(
+      hostPid === me.pid
+        ? `You are the host now. ${snap.roster[before]?.name ?? 'The host'} gets it back if they were only cut off and return.`
+        : `${name} is the host now.`,
+    );
+  }, [hostPid, me.pid, snap.roster]);
   const toggleLock = () => {
     const next = !snap.locked;
     void session.setLocked(next).then((res) => {
@@ -641,6 +675,37 @@ function RoomWorkspace({
 
   const title = snap.settings?.name ?? formatRoomCode(session.code);
   const current = snap.sessions.find((s) => s.id === conn.id) ?? null;
+  const isChat = current?.kind === 'chat';
+  const roomSession = snap.sessions.find((s) => s.isDefault && s.kind === 'prompt') ?? null;
+  const useAsContext = (m: ChatMessageView) => {
+    const target = roomSession ? session.conn(roomSession.id) : null;
+    if (!target || !roomSession) return;
+    const author = snap.roster[m.authorPid]?.name ?? 'Someone';
+    const res = addContextItem(
+      target.doc,
+      chatContextItem(m, author, {
+        id: crypto.randomUUID(),
+        ownerUid: me.pid,
+        createdAt: Date.now(),
+      }),
+    );
+    setAccessNotice(
+      res.ok
+        ? `Added to the context of ${roomSession.name}.`
+        : res.reason === 'room-full' || res.reason === 'room-size'
+          ? `The context of ${roomSession.name} is full. Remove an item there first.`
+          : 'That message could not be added.',
+    );
+  };
+  const leave = () => {
+    // the host hands the room over first (ADR-013); alone, they may end it or keep it open
+    if (canManage) {
+      setLeaving(true);
+      return;
+    }
+    session.stop();
+    void navigate('/');
+  };
   const several = snap.sessions.length > 1;
   const removed = new Set(removedPeople(session.doc));
   const here = new Set(snap.people.map((p) => p.pid));
@@ -690,6 +755,7 @@ function RoomWorkspace({
           setSidebarOpen(false);
         }}
         demo={demo !== undefined}
+        ended={closed !== null}
         code={session.code}
         people={snap.people}
         hostOnly={hostOnly}
@@ -744,9 +810,6 @@ function RoomWorkspace({
                 onEdit={(s) => {
                   setSessionDialog({ editing: s });
                 }}
-                onDelete={(s) => {
-                  setDeleting(s);
-                }}
               />
             ) : null}
             <PinnedList pins={snap.pins} onOpen={setOpenPin} />
@@ -788,7 +851,7 @@ function RoomWorkspace({
               data-testid="room-title"
             >
               {title}
-              {several && current ? (
+              {several && current && current.name !== title ? (
                 <span className="font-normal text-text-muted" data-testid="session-title">
                   {' / '}
                   {current.name}
@@ -814,7 +877,7 @@ function RoomWorkspace({
               <Avatar key={p.pid} person={p} />
             ))}
           </span>
-          {demo ? null : (
+          {demo || closed ? null : (
             <button
               type="button"
               onClick={() => {
@@ -830,7 +893,7 @@ function RoomWorkspace({
           <ThemeToggle className="ml-1" />
           <RoomMenu
             onShare={
-              demo
+              demo || closed
                 ? undefined
                 : () => {
                     setShareOpen(true);
@@ -839,10 +902,7 @@ function RoomWorkspace({
             onRename={() => {
               setRenameOpen(true);
             }}
-            onLeave={() => {
-              session.stop();
-              void navigate('/');
-            }}
+            onLeave={leave}
             onExport={() => {
               setExportUsed(true);
               setExportOpen(true);
@@ -850,8 +910,15 @@ function RoomWorkspace({
             showAuthors={showAuthors}
             onShowAuthors={setShowAuthors}
             lock={canManage ? { locked: snap.locked, toggle: toggleLock } : undefined}
-            onDelete={
+            onEnd={
               canManage
+                ? () => {
+                    setConfirm({ kind: 'end' });
+                  }
+                : undefined
+            }
+            onDelete={
+              snap.managed && iAmHost
                 ? () => {
                     setConfirm({ kind: 'delete' });
                   }
@@ -863,6 +930,36 @@ function RoomWorkspace({
         {accessNotice ? (
           <Notice tone="info" testId="access-notice">
             <span>{accessNotice}</span>
+          </Notice>
+        ) : null}
+        {closed ? (
+          <Notice tone="warn" testId="room-ended-banner">
+            <span>
+              <b>
+                {closed.reason === 'idle'
+                  ? 'This room closed after 5 days without use.'
+                  : `This room was ended on ${new Date(closed.at).toLocaleDateString()}.`}
+              </b>{' '}
+              It is read-only. Export what you want to keep before{' '}
+              {new Date(closed.at + 30 * 24 * 3600 * 1000).toLocaleDateString()}, when it is
+              deleted.
+            </span>
+          </Notice>
+        ) : snap.quietDays !== null && !quietSeen ? (
+          <Notice tone="warn" testId="quiet-banner">
+            <span>
+              Nobody used this room for {snap.quietDays} days. Rooms close after 5 days without use;
+              being here keeps it open.
+            </span>
+            <button
+              type="button"
+              className="font-semibold underline"
+              onClick={() => {
+                setQuietSeen(true);
+              }}
+            >
+              OK
+            </button>
           </Notice>
         ) : null}
         {demo ? null : snap.state === 'offline' ? (
@@ -883,153 +980,186 @@ function RoomWorkspace({
         <div className="flex min-h-0 flex-1">
           <main
             className="flex min-h-0 min-w-0 flex-1 flex-col overflow-y-auto"
-            aria-label="Shared prompt and answers"
+            aria-label={isChat ? 'General chat' : 'Shared prompt and answers'}
             data-scroll
           >
-            <div className="flex-1 px-6 pt-6 pb-8 max-md:px-4">
-              {ss.path.length === 0 ? (
-                <EmptyRoom
-                  hostOnly={hostOnly}
-                  hostName={host?.name ?? null}
-                  iAmHost={iAmHost}
-                  alone={!demo && !localOnly && snap.state === 'alone' && others === 0}
-                  code={demo ? null : session.code}
-                  starters={!demo}
-                  onStarter={(text) => {
-                    addToPrompt(conn, text, me.pid);
-                  }}
-                />
-              ) : (
-                <Thread
-                  turns={ss.path}
-                  people={snap.people}
-                  ctx={{ roster: snap.roster, showAuthors }}
-                  actions={{
-                    onRetry: (turn: TurnView) => {
-                      send({ text: turn.prompt.text, spans: turn.prompt.spans });
-                    },
-                    onChangeModel: () => {
-                      openModel();
-                    },
-                    onUpdateKey: (turn: TurnView) => {
-                      openModel(turn.provider.kind === 'byok' ? 'byok' : undefined);
-                    },
-                    onEdit: (turn: TurnView) => {
-                      if (!restorePrompt(conn, turn.prompt.text, turn.prompt.spans)) {
-                        setNotice(
-                          'The shared prompt already has text. Send it or clear it first, then press Edit again.',
-                        );
-                      }
-                    },
-                    onCompare: (turn: TurnView) => {
-                      // a long draft does not matter here: the comparison sends an earlier prompt
-                      const why = blocked?.startsWith('Too long') ? null : blocked;
-                      if (why) {
-                        setNotice(why);
-                        return;
-                      }
-                      setComparing(turn);
-                    },
-                    isPinned: (turn: TurnView) => pinOf(session.doc, conn.id, turn.id) !== null,
-                    onPin: (turn: TurnView) => {
-                      const existing = pinOf(session.doc, conn.id, turn.id);
-                      if (existing) {
-                        removePin(session.doc, existing.id);
-                        return;
-                      }
-                      const res = addPin(session.doc, {
-                        sessionId: conn.id,
-                        sessionName: current?.name ?? 'General',
-                        turnId: turn.id,
-                        label: ss.labels[turn.id] ?? '',
-                        prompt: turn.prompt.text,
-                        answer: turn.answer,
-                        by: me.pid,
-                        byName: me.name,
-                        at: Date.now(),
-                      });
-                      setAccessNotice(
-                        res === 'full'
-                          ? 'A room keeps up to 50 pins. Unpin one first.'
-                          : 'Pinned for the room: everyone in it can read this answer.',
-                      );
-                    },
-                  }}
-                />
-              )}
-            </div>
-            <div
-              className="sticky bottom-0 flex-none px-4 pt-3 pb-[max(12px,env(safe-area-inset-bottom))] max-md:px-2.5"
-              style={{
-                background: 'linear-gradient(to top, var(--c-bg) 72%, transparent)',
-              }}
-            >
-              <Composer
-                session={conn}
-                people={ss.people}
-                roster={snap.roster}
+            {isChat ? (
+              <ChatView
+                conn={conn}
+                messages={ss.messages}
+                people={Object.entries(snap.roster).map(([pid, r]) => ({
+                  pid,
+                  name: r.name,
+                  slot: r.slot,
+                }))}
                 me={me.pid}
-                ready={ready}
-                showAuthors={showAuthors}
-                model={model}
-                contextCount={
-                  snap.context.filter((i) => i.included && !ss.roomContextOff.includes(i.id))
-                    .length + ss.context.filter((i) => i.included).length
-                }
-                budget={context.budget}
-                exact={context.exact}
-                blocked={blocked}
-                empty={
-                  !context.stale &&
-                  (context.assembled.segments.find((x) => x.kind === 'prompt')?.text.trim() ??
-                    '') === ''
-                }
-                notice={notice}
-                sendingMine={sendingMine}
-                sendingOther={lockedByOther ? (ss.lock?.name ?? 'Someone') : null}
-                streamingTurn={
-                  streaming
-                    ? { id: streaming.id, stopping: streaming.stopRequestedBy !== undefined }
-                    : null
-                }
-                status={statusLine(snap, ss, demo !== undefined)}
-                placeholder={
-                  ss.path.length === 0
-                    ? 'Write the prompt together…'
-                    : 'Write the next prompt together…'
-                }
-                below={
-                  <>
-                    {fitNote ? (
-                      <p className="px-2 pt-1.5 text-xs text-text-muted" data-testid="fit-note">
-                        {fitNote}
-                      </p>
-                    ) : null}
-                    <ModelNotice
-                      model={model}
+                roomSession={roomSession ? { id: roomSession.id, name: roomSession.name } : null}
+                readOnly={closed !== null}
+                onOpenRoomSession={() => {
+                  if (roomSession) session.setActive(roomSession.id);
+                }}
+                onUseAsContext={roomSession && closed === null ? useAsContext : null}
+              />
+            ) : (
+              <>
+                <div className="flex-1 px-6 pt-6 pb-8 max-md:px-4">
+                  {ss.path.length === 0 ? (
+                    <EmptyRoom
+                      hostOnly={hostOnly}
+                      hostName={host?.name ?? null}
+                      iAmHost={iAmHost}
+                      alone={!demo && !localOnly && snap.state === 'alone' && others === 0}
+                      code={demo ? null : session.code}
+                      starters={!demo && closed === null}
+                      onStarter={(text) => {
+                        addToPrompt(conn, text, me.pid);
+                      }}
+                    />
+                  ) : (
+                    <Thread
+                      turns={ss.path}
                       people={snap.people}
-                      needsKey={needsKey}
-                      onChange={() => {
+                      ctx={{ roster: snap.roster, showAuthors }}
+                      actions={{
+                        onRetry: (turn: TurnView) => {
+                          send({ text: turn.prompt.text, spans: turn.prompt.spans });
+                        },
+                        onChangeModel: () => {
+                          openModel();
+                        },
+                        onUpdateKey: (turn: TurnView) => {
+                          openModel(turn.provider.kind === 'byok' ? 'byok' : undefined);
+                        },
+                        onEdit: (turn: TurnView) => {
+                          if (!restorePrompt(conn, turn.prompt.text, turn.prompt.spans)) {
+                            setNotice(
+                              'The shared prompt already has text. Send it or clear it first, then press Edit again.',
+                            );
+                          }
+                        },
+                        onCompare: (turn: TurnView) => {
+                          // a long draft does not matter here: the comparison sends an earlier prompt
+                          const why = blocked?.startsWith('Too long') ? null : blocked;
+                          if (why) {
+                            setNotice(why);
+                            return;
+                          }
+                          setComparing(turn);
+                        },
+                        isPinned: (turn: TurnView) => pinOf(session.doc, conn.id, turn.id) !== null,
+                        onPin: (turn: TurnView) => {
+                          const existing = pinOf(session.doc, conn.id, turn.id);
+                          if (existing) {
+                            removePin(session.doc, existing.id);
+                            return;
+                          }
+                          const res = addPin(session.doc, {
+                            sessionId: conn.id,
+                            sessionName: current?.name ?? 'General',
+                            turnId: turn.id,
+                            label: ss.labels[turn.id] ?? '',
+                            prompt: turn.prompt.text,
+                            answer: turn.answer,
+                            by: me.pid,
+                            byName: me.name,
+                            at: Date.now(),
+                          });
+                          setAccessNotice(
+                            res === 'full'
+                              ? 'A room keeps up to 50 pins. Unpin one first.'
+                              : 'Pinned for the room: everyone in it can read this answer.',
+                          );
+                        },
+                      }}
+                    />
+                  )}
+                </div>
+                <div
+                  className="sticky bottom-0 flex-none px-4 pt-3 pb-[max(12px,env(safe-area-inset-bottom))] max-md:px-2.5"
+                  style={{
+                    background: 'linear-gradient(to top, var(--c-bg) 72%, transparent)',
+                  }}
+                >
+                  {closed ? (
+                    <p
+                      className="mx-auto max-w-[760px] rounded-2xl bg-surface-2 px-4 py-3 text-center text-sm text-text-muted"
+                      data-testid="prompt-read-only"
+                    >
+                      This room has ended. You can read and export it, but nobody can send.
+                    </p>
+                  ) : (
+                    <Composer
+                      session={conn}
+                      people={ss.people}
+                      roster={snap.roster}
+                      me={me.pid}
+                      ready={ready}
+                      showAuthors={showAuthors}
+                      model={model}
+                      contextCount={
+                        snap.context.filter((i) => i.included && !ss.roomContextOff.includes(i.id))
+                          .length + ss.context.filter((i) => i.included).length
+                      }
+                      budget={context.budget}
+                      exact={context.exact}
+                      blocked={blocked}
+                      empty={
+                        !context.stale &&
+                        (context.assembled.segments.find((x) => x.kind === 'prompt')?.text.trim() ??
+                          '') === ''
+                      }
+                      notice={notice}
+                      sendingMine={sendingMine}
+                      sendingOther={lockedByOther ? (ss.lock?.name ?? 'Someone') : null}
+                      streamingTurn={
+                        streaming
+                          ? { id: streaming.id, stopping: streaming.stopRequestedBy !== undefined }
+                          : null
+                      }
+                      status={statusLine(snap, ss, demo !== undefined)}
+                      placeholder={
+                        ss.path.length === 0
+                          ? 'Write the prompt together…'
+                          : 'Write the next prompt together…'
+                      }
+                      below={
+                        <>
+                          {fitNote ? (
+                            <p
+                              className="px-2 pt-1.5 text-xs text-text-muted"
+                              data-testid="fit-note"
+                            >
+                              {fitNote}
+                            </p>
+                          ) : null}
+                          <ModelNotice
+                            model={model}
+                            people={snap.people}
+                            needsKey={needsKey}
+                            onChange={() => {
+                              openModel();
+                            }}
+                          />
+                        </>
+                      }
+                      onSend={() => {
+                        send();
+                      }}
+                      onStop={(id) => {
+                        conn.stream.requestStop(id);
+                      }}
+                      onContext={() => {
+                        setCtxTab('context');
+                        setCtxOpen((o) => !o);
+                      }}
+                      onModel={() => {
                         openModel();
                       }}
                     />
-                  </>
-                }
-                onSend={() => {
-                  send();
-                }}
-                onStop={(id) => {
-                  conn.stream.requestStop(id);
-                }}
-                onContext={() => {
-                  setCtxTab('context');
-                  setCtxOpen((o) => !o);
-                }}
-                onModel={() => {
-                  openModel();
-                }}
-              />
-            </div>
+                  )}
+                </div>
+              </>
+            )}
           </main>
 
           <aside
@@ -1138,7 +1268,9 @@ function RoomWorkspace({
         title={
           confirm?.kind === 'remove'
             ? `Remove ${confirm.person.name}?`
-            : 'Delete this room for everyone?'
+            : confirm?.kind === 'end'
+              ? 'End this room for everyone?'
+              : 'Delete this room now?'
         }
         footer={
           <>
@@ -1163,6 +1295,16 @@ function RoomWorkspace({
                         : `${what.person.name} could not be removed. Try again.`,
                     );
                   });
+                } else if (what?.kind === 'end') {
+                  void session.endRoom().then((res) => {
+                    setAccessNotice(
+                      res.ok
+                        ? 'The room has ended. It is read-only for everyone now.'
+                        : res.reason === 'offline'
+                          ? 'You are offline: the room was not ended.'
+                          : 'The room could not be ended. Try again.',
+                    );
+                  });
                 } else if (what?.kind === 'delete') {
                   void session.deleteRoom().then((res) => {
                     if (!res.ok) setAccessNotice('The room could not be deleted. Try again.');
@@ -1170,7 +1312,11 @@ function RoomWorkspace({
                 }
               }}
             >
-              {confirm?.kind === 'remove' ? 'Remove' : 'Delete room'}
+              {confirm?.kind === 'remove'
+                ? 'Remove'
+                : confirm?.kind === 'end'
+                  ? 'End room'
+                  : 'Delete room'}
             </Button>
           </>
         }
@@ -1178,7 +1324,9 @@ function RoomWorkspace({
         <p className="text-sm">
           {confirm?.kind === 'remove'
             ? `${confirm.person.name} leaves the room now and cannot join it again from that browser. What they wrote stays, with their name on it.`
-            : "The room, its saved copy and everyone's seat are deleted from the server now. People who have it open are sent out. Copies already saved on their devices are not touched. Export first if you want to keep the conversation."}
+            : confirm?.kind === 'end'
+              ? 'Nobody can write, send or join any more. Everyone who was in the room can still open it and export it for 30 days; then it is deleted. This cannot be undone.'
+              : "The room, its saved copy and everyone's seat are deleted from the server now. People who have it open are sent out. Copies already saved on their devices are not touched. Export first if you want to keep the conversation."}
         </p>
       </DialogShell>
       <SearchDialog
@@ -1240,7 +1388,8 @@ function RoomWorkspace({
           const res = editing
             ? await session.updateSession(editing.id, {
                 ...(name !== editing.name ? { name } : {}),
-                members,
+                // the default sessions always have everyone: only their name changes
+                ...(editing.isDefault ? {} : { members }),
               })
             : await session.createSession(name, members);
           if (!res.ok) return sessionProblem(res.reason);
@@ -1248,45 +1397,24 @@ function RoomWorkspace({
           return null;
         }}
       />
-      <DialogShell
-        open={deleting !== null}
-        onOpenChange={(o) => {
-          if (!o) setDeleting(null);
+      <LeaveDialog
+        open={leaving}
+        onOpenChange={setLeaving}
+        others={snap.people.filter((p) => !p.me)}
+        onHandOver={async (p) => {
+          const res = await session.handOverAndLeave(p.pid);
+          if (res.ok) void navigate('/');
+          return res.ok;
         }}
-        title={`Delete ${deleting?.name ?? 'this session'}?`}
-        footer={
-          <>
-            <Button
-              onClick={() => {
-                setDeleting(null);
-              }}
-            >
-              Cancel
-            </Button>
-            <Button
-              variant="primary"
-              data-testid="confirm-delete-session"
-              onClick={() => {
-                const what = deleting;
-                setDeleting(null);
-                if (!what) return;
-                void session.deleteSession(what.id).then((res) => {
-                  setAccessNotice(
-                    res.ok ? `${what.name} was deleted.` : sessionProblem(res.reason),
-                  );
-                });
-              }}
-            >
-              Delete session
-            </Button>
-          </>
-        }
-      >
-        <p className="text-sm">
-          Its prompt, answers and files are deleted from the server for everyone in it. Export it
-          first if you want to keep it. The room and its other sessions stay.
-        </p>
-      </DialogShell>
+        onEnd={() => {
+          setLeaving(false);
+          setConfirm({ kind: 'end' });
+        }}
+        onLeaveOpen={() => {
+          session.stop();
+          void navigate('/');
+        }}
+      />
       <RenameDialog
         open={renameOpen}
         onOpenChange={setRenameOpen}
@@ -1300,5 +1428,114 @@ function RoomWorkspace({
         }}
       />
     </div>
+  );
+}
+
+/**
+ * The host leaves (ADR-013): first they pick who is host next. Alone in the room, they may end
+ * it, or leave it open (whoever comes back first takes over as host).
+ */
+function LeaveDialog({
+  open,
+  onOpenChange,
+  others,
+  onHandOver,
+  onEnd,
+  onLeaveOpen,
+}: {
+  open: boolean;
+  onOpenChange: (open: boolean) => void;
+  others: PersonView[];
+  onHandOver: (p: PersonView) => Promise<boolean>;
+  onEnd: () => void;
+  onLeaveOpen: () => void;
+}) {
+  const [pick, setPick] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [problem, setProblem] = useState<string | null>(null);
+  const chosen = others.find((p) => p.pid === pick) ?? others[0] ?? null;
+  const alone = others.length === 0;
+  return (
+    <DialogShell
+      open={open}
+      onOpenChange={(o) => {
+        if (!o) {
+          setProblem(null);
+          setPick(null);
+        }
+        onOpenChange(o);
+      }}
+      title={alone ? 'Leave the room?' : 'Choose the next host'}
+      description={
+        alone
+          ? 'You are the only one here. End the room for everyone, or leave it open: the first person who comes back becomes host.'
+          : 'You are the host. Hand the room to someone who is here, then you leave. You can come back as a member.'
+      }
+      footer={
+        alone ? (
+          <>
+            <Button onClick={onLeaveOpen} data-testid="leave-keep-open">
+              Leave it open
+            </Button>
+            <Button variant="primary" onClick={onEnd} data-testid="leave-end-room">
+              End room…
+            </Button>
+          </>
+        ) : (
+          <>
+            <Button
+              onClick={() => {
+                onOpenChange(false);
+              }}
+            >
+              Cancel
+            </Button>
+            <Button
+              variant="primary"
+              disabled={busy || !chosen}
+              data-testid="leave-hand-over"
+              onClick={() => {
+                if (!chosen) return;
+                setBusy(true);
+                void onHandOver(chosen).then((ok) => {
+                  setBusy(false);
+                  if (!ok) setProblem(`${chosen.name} could not be made host. Try again.`);
+                });
+              }}
+            >
+              {chosen ? `Make ${chosen.name} host and leave` : 'Make host and leave'}
+            </Button>
+          </>
+        )
+      }
+    >
+      {alone ? null : (
+        <ul className="flex max-h-[40vh] flex-col gap-0.5 overflow-y-auto" role="radiogroup">
+          {others.map((p) => (
+            <li key={p.pid}>
+              <label className="flex cursor-pointer items-center gap-2.5 rounded-lg px-2 py-1.5 hover:bg-surface-2">
+                <input
+                  type="radio"
+                  name="next-host"
+                  checked={chosen?.pid === p.pid}
+                  onChange={() => {
+                    setPick(p.pid);
+                  }}
+                  className="size-[18px] flex-none accent-[var(--c-accent)]"
+                  data-testid={`next-host-${p.name}`}
+                />
+                <Avatar person={p} size={24} />
+                <span className="text-sm">{p.name}</span>
+              </label>
+            </li>
+          ))}
+        </ul>
+      )}
+      {problem ? (
+        <p className="mt-3 text-sm text-danger" role="alert">
+          {problem}
+        </p>
+      ) : null}
+    </DialogShell>
   );
 }

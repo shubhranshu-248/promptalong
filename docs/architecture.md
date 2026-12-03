@@ -178,7 +178,18 @@ late joiners the answer so far) without anyone sharing a key.
 - Snapshots: the person who has been in the room longest saves the whole document 10 seconds after
   a change, at least every 30 seconds while changes keep coming, and when they leave. A joiner
   loads the snapshot, so a room opens with its content when nobody else is online.
-- Rooms idle for 30 days are deleted (`delete_idle_rooms`, daily with pg_cron when it is enabled).
+- Every room has two sessions from the start: **General**, a plain group chat (messages,
+  replies, reactions, @mentions; no model), and a session named after the room, the shared prompt
+  everyone is in. The host adds more; sessions are never deleted. "Use as context" copies a chat
+  message, with its author, into the room's session.
+- Host rules: the host hands the room to someone before leaving. If the host is gone for 60
+  seconds, the earliest-joined person still here takes over at their next heartbeat (the host
+  beats every 15 seconds, everyone else every 30); when the old host returns after such a pass,
+  they get it back. A hand-over is final.
+- The host can end a room: it becomes read-only (people who were in it can open and export it;
+  nobody new joins; the channels pass nothing on) and is deleted 30 days later. A room nobody used
+  for 5 days closes the same way (`delete_idle_rooms`, daily with pg_cron when it is enabled, and
+  checked whenever the room is opened).
 - One interface, three backends (`apps/web/src/backend`): the Supabase project, the local relay
   with the same rules in memory (development and tests need no hosted service), and "this device
   only" when nothing is configured.

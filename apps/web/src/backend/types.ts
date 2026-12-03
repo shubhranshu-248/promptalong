@@ -15,15 +15,29 @@ export interface RoomInfo {
   locked: boolean;
   /** goes up whenever a session or its members change (0 = no sessions on this backend yet) */
   sessionsRev: number;
+  /**
+   * when the room was last used (ms since 1970; null = unknown). In the answer to join_room it is
+   * the time BEFORE this visit, for the "this room was quiet" notice.
+   */
+  lastActiveAt: number | null;
+  /** set once the room is closed: ended by the host, or closed after days without use */
+  closedAt: number | null;
+  closedReason: 'ended' | 'idle' | null;
+  /** who was host before an automatic pass (they get it back when they return) */
+  autoHostFrom: string | null;
 }
+
+/** "General" is a plain group chat; every other session is a shared prompt (ADR-013). */
+export type SessionKind = 'chat' | 'prompt';
 
 /** A session of a room: its own conversation and members (private to them and the host). */
 export interface SessionInfo {
   id: string;
   roomId: string;
   name: string;
-  /** the room's first session; new people are added to it */
+  /** General and the room's own session: everyone is in them, they are never deleted */
   isDefault: boolean;
+  kind: SessionKind;
   /** member ids, in the order the host placed them */
   members: string[];
   createdAt: string;
@@ -42,6 +56,8 @@ export type AccessFailure =
   | 'removed'
   | 'rate-limited'
   | 'code-taken'
+  /** the room was ended by its host or closed after days without use */
+  | 'ended'
   /** no connection to the server right now */
   | 'offline'
   /** the server refused or sign-in is not possible */
@@ -58,6 +74,8 @@ export type ActionFailure =
   | 'too-large'
   | 'too-many'
   | 'invalid'
+  /** the room is closed: read-only */
+  | 'closed'
   | 'offline'
   | 'unavailable';
 
@@ -84,6 +102,8 @@ export interface RoomBackend {
   setLocked(roomId: string, locked: boolean): Promise<ActionResult>;
   removeMember(roomId: string, uid: string): Promise<ActionResult>;
   transferHost(roomId: string, uid: string): Promise<ActionResult>;
+  /** host only: closes the room for everyone (read-only, deleted 30 days later) */
+  endRoom(roomId: string): Promise<ActionResult>;
   deleteRoom(roomId: string): Promise<ActionResult>;
   loadSnapshot(roomId: string): Promise<Uint8Array | null>;
   saveSnapshot(roomId: string, state: Uint8Array): Promise<ActionResult>;
@@ -92,15 +112,16 @@ export interface RoomBackend {
 
   /** the sessions this person may open (the host: all of them) */
   listSessions(roomId: string): Promise<SessionsResult>;
-  /** host only; 1-8 members, each with a seat in the room */
+  /** host only; 1-64 members, each with a seat in the room; up to 24 besides the defaults */
   createSession(roomId: string, name: string, members: string[]): Promise<SessionResult>;
-  /** host only; a field left out stays as it is */
+  /**
+   * host only; a field left out stays as it is. General keeps its name; the default sessions keep
+   * everyone. Sessions are never deleted.
+   */
   updateSession(
     sessionId: string,
     patch: { name?: string; members?: string[] },
   ): Promise<SessionResult>;
-  /** host only; the default session cannot be deleted */
-  deleteSession(sessionId: string): Promise<ActionResult>;
   loadSessionSnapshot(sessionId: string): Promise<Uint8Array | null>;
   saveSessionSnapshot(sessionId: string, state: Uint8Array): Promise<ActionResult>;
   /** the last copy of a session while the page closes (a request that outlives the page) */
@@ -124,6 +145,7 @@ const FAILURES: Record<string, AccessFailure> = {
   removed: 'removed',
   rate_limited: 'rate-limited',
   code_taken: 'code-taken',
+  ended: 'ended',
 };
 
 const ACTIONS: Record<string, ActionFailure> = {
@@ -133,6 +155,13 @@ const ACTIONS: Record<string, ActionFailure> = {
   too_large: 'too-large',
   too_many: 'too-many',
   invalid: 'invalid',
+  closed: 'closed',
+};
+
+const time = (value: unknown): number | null => {
+  if (typeof value !== 'string') return null;
+  const t = Date.parse(value);
+  return Number.isFinite(t) ? t : null;
 };
 
 /** Reads a room from a server answer (anything malformed is refused). */
@@ -149,6 +178,11 @@ export function readRoomInfo(value: unknown): RoomInfo | null {
     hostUid: v.host_uid.slice(0, 64),
     locked: v.locked === true,
     sessionsRev: typeof v.sessions_rev === 'number' ? v.sessions_rev : 0,
+    lastActiveAt: time(v.last_active_at),
+    closedAt: time(v.closed_at),
+    closedReason:
+      v.closed_reason === 'ended' || v.closed_reason === 'idle' ? v.closed_reason : null,
+    autoHostFrom: typeof v.auto_host_from === 'string' ? v.auto_host_from.slice(0, 64) : null,
   };
 }
 
@@ -164,6 +198,8 @@ export function readSessionInfo(value: unknown): SessionInfo | null {
     roomId: typeof v.room_id === 'string' ? v.room_id.slice(0, 64) : '',
     name: v.name.slice(0, 40),
     isDefault: v.is_default === true,
+    // older servers know only shared-prompt sessions
+    kind: v.kind === 'chat' ? 'chat' : 'prompt',
     members: v.members.filter((m): m is string => typeof m === 'string').slice(0, 64),
     createdAt: typeof v.created_at === 'string' ? v.created_at : '',
   };

@@ -45,7 +45,7 @@ describe('schema', () => {
     expect(fns.length).toBeGreaterThanOrEqual(16);
     for (const f of fns) expect(f.proconfig, f.proname).toContain('search_path=""');
     const invoker = fns.filter((f) => !f.prosecdef).map((f) => f.proname);
-    expect(invoker).toEqual(['clean_line', 'room_json']);
+    expect(invoker).toEqual(['clean_line', 'room_idle_days', 'room_json', 'room_session_name']);
   });
 
   it('a visitor who is not signed in can do nothing', async () => {
@@ -436,14 +436,14 @@ describe('realtime channel', () => {
 });
 
 describe('retention', () => {
-  it('deletes rooms idle for 30 days, old rate-limit rows and anonymous users without a room', async () => {
+  it('deletes rooms closed 30 days ago (idle 5 + 30 days), old rate-limit rows and anonymous users without a room', async () => {
     const host = await db.user();
     const idle = await db.room(host);
     await db.call(host, 'save_snapshot', idle.id, 'AQID');
     const fresh = await db.room(await db.user());
     const drifter = await db.user(); // signed in once, never joined anything
     await db.admin(
-      `update public.rooms set last_active_at = now() - interval '31 days' where id = $1`,
+      `update public.rooms set last_active_at = now() - interval '36 days' where id = $1`,
       [idle.id],
     );
     await db.admin(
@@ -476,7 +476,7 @@ describe('retention', () => {
     const host = await db.user();
     const { id } = await db.room(host);
     await db.admin(
-      `update public.rooms set last_active_at = now() - interval '29 days' where id = $1`,
+      `update public.rooms set last_active_at = now() - interval '4 days' where id = $1`,
       [id],
     );
     await db.call(host, 'touch_room', id);

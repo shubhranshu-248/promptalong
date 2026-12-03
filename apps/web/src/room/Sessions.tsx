@@ -3,7 +3,7 @@ import * as Menu from '@radix-ui/react-dropdown-menu';
 import { Button, cx, initials, presenceHex } from '@promptalong/ui';
 import { useId, useState } from 'react';
 import { DialogShell } from './dialogs';
-import { MoreIcon, PlusIcon } from './icons';
+import { ChatIcon, MoreIcon, PlusIcon } from './icons';
 import type { SessionView } from './session';
 
 /** Someone the host can put in a session: everyone with a seat in the room. */
@@ -37,7 +37,8 @@ function Dot({ slot, name }: { slot: number; name: string }) {
 
 /**
  * The room's sessions in the sidebar: the open one is marked; the others show what is new in them
- * and who is in them now. The host makes, renames, fills and deletes sessions here.
+ * and who is in them now. General (the room's chat) comes first, then the room's own session;
+ * the host makes more, renames them and chooses their people here. Sessions are never deleted.
  */
 export function SessionList({
   sessions,
@@ -49,7 +50,6 @@ export function SessionList({
   onOpen,
   onNew,
   onEdit,
-  onDelete,
 }: {
   sessions: SessionView[];
   activeId: string | null;
@@ -62,7 +62,6 @@ export function SessionList({
   onOpen: (id: string) => void;
   onNew: () => void;
   onEdit: (s: SessionView) => void;
-  onDelete: (s: SessionView) => void;
 }) {
   return (
     <section aria-labelledby="sessions-h" data-testid="session-list">
@@ -96,6 +95,8 @@ export function SessionList({
               )}
               data-testid="session-item"
               data-session={s.id}
+              data-kind={s.kind}
+              data-default={s.isDefault ? 'true' : undefined}
             >
               <button
                 type="button"
@@ -105,6 +106,11 @@ export function SessionList({
                 aria-current={active ? 'true' : undefined}
                 className="flex min-w-0 flex-1 items-center gap-2 px-2 py-2 text-left"
               >
+                {s.kind === 'chat' ? (
+                  <span className="flex-none text-text-muted" aria-hidden="true">
+                    <ChatIcon />
+                  </span>
+                ) : null}
                 <span
                   className={cx(
                     'min-w-0 flex-1 truncate text-sm',
@@ -130,6 +136,14 @@ export function SessionList({
                 {s.streaming && !active ? (
                   <span className="size-2 flex-none rounded-full bg-accent" aria-hidden="true" />
                 ) : null}
+                {s.mentions > 0 && !active ? (
+                  <span
+                    className="flex-none rounded-pill bg-accent px-1.5 text-[11px] leading-5 font-semibold text-text-on-accent"
+                    data-testid="session-mention"
+                  >
+                    @
+                  </span>
+                ) : null}
                 {s.unread > 0 && !active ? (
                   <span
                     className="min-w-5 flex-none rounded-pill bg-text px-1.5 text-center text-[11px] leading-5 font-semibold text-bg"
@@ -142,6 +156,7 @@ export function SessionList({
                   {[
                     active ? 'open now' : '',
                     s.unread > 0 && !active ? `${String(s.unread)} new` : '',
+                    s.mentions > 0 && !active ? 'you were mentioned' : '',
                     s.streaming ? 'an answer is coming in' : '',
                     viewers.length > 0 ? `${String(viewers.length)} here` : '',
                   ]
@@ -149,7 +164,7 @@ export function SessionList({
                     .join(', ')}
                 </span>
               </button>
-              {canManage ? (
+              {canManage && !(s.isDefault && s.kind === 'chat') ? (
                 <Menu.Root>
                   <Menu.Trigger asChild>
                     <button
@@ -172,18 +187,8 @@ export function SessionList({
                           onEdit(s);
                         }}
                       >
-                        Rename or change people…
+                        {s.isDefault ? 'Rename…' : 'Rename or change people…'}
                       </Menu.Item>
-                      {s.isDefault ? null : (
-                        <Menu.Item
-                          className={cx(menuItem, 'text-danger')}
-                          onSelect={() => {
-                            onDelete(s);
-                          }}
-                        >
-                          Delete session…
-                        </Menu.Item>
-                      )}
                     </Menu.Content>
                   </Menu.Portal>
                 </Menu.Root>
@@ -230,6 +235,8 @@ export function SessionDialog({
     setMembers((m) => (on ? [...m, pid] : m.filter((x) => x !== pid)));
   };
   const clean = name.trim().replace(/\s+/gu, ' ');
+  // the room's own session always has everyone: only its name changes
+  const everyone = editing?.isDefault === true;
   const known = new Set(candidates.map((c) => c.pid));
   // people still listed who are not shown (they left long ago): kept unless the host changes it
   const hidden = members.filter((pid) => !known.has(pid));
@@ -238,7 +245,11 @@ export function SessionDialog({
       open={open}
       onOpenChange={onOpenChange}
       title={editing ? `Change ${editing.name}` : 'New session'}
-      description="A session has its own prompt, answers and files. Only the people in it can open it; you can open every session as the host."
+      description={
+        everyone
+          ? "This is the room's own session: everyone in the room is always in it. You can rename it."
+          : 'A session has its own prompt, answers and files. Only the people in it can open it; you can open every session as the host. Sessions are kept until the room is deleted.'
+      }
     >
       <form
         onSubmit={(e) => {
@@ -273,7 +284,7 @@ export function SessionDialog({
           className="h-11 w-full rounded-xl border border-border-strong bg-surface px-3.5 text-base text-text"
           data-testid="session-name"
         />
-        <fieldset className="mt-5">
+        <fieldset className={cx('mt-5', everyone && 'hidden')}>
           <legend className="mb-1.5 text-sm font-semibold">
             People in it <span className="font-normal text-text-muted">({members.length})</span>
           </legend>

@@ -75,6 +75,12 @@ function type(doc: Y.Doc, text: string) {
 }
 
 const ids = (room: RoomSession) => room.getSnapshot().sessions.map((s) => s.name);
+/** the room's own session (the shared prompt everyone is in) */
+const own = (room: RoomSession) =>
+  room.getSnapshot().sessions.find((s) => s.isDefault && s.kind === 'prompt')?.id ?? '';
+/** General, the room's chat */
+const chat = (room: RoomSession) =>
+  room.getSnapshot().sessions.find((s) => s.kind === 'chat')?.id ?? '';
 
 describe('sessions of a room', () => {
   it('a private session: its members and the host get it, the others never do', async () => {
@@ -82,8 +88,8 @@ describe('sessions of a room', () => {
     const a = await enter(world, 'aarav', 1, true);
     const b = await enter(world, 'meera', 2);
     const c = await enter(world, 'kabir', 3);
-    await until(() => [a, b, c].every((p) => p.room.getSnapshot().sessions.length === 1));
-    const general = a.room.getSnapshot().sessions[0]?.id ?? '';
+    await until(() => [a, b, c].every((p) => p.room.getSnapshot().sessions.length === 2));
+    const general = own(a.room);
 
     // only the host can make one
     expect(await b.room.createSession('Side', ['meera'])).toEqual({
@@ -97,9 +103,9 @@ describe('sessions of a room', () => {
     expect(a.room.getSnapshot().activeId).toBe(design);
 
     await until(() => ids(b.room).includes('Design'));
-    expect(ids(a.room)).toEqual(['General', 'Design']);
+    expect(ids(a.room)).toEqual(['General', 'Hackathon', 'Design']);
     await new Promise((r) => setTimeout(r, 60));
-    expect(ids(c.room)).toEqual(['General']);
+    expect(ids(c.room)).toEqual(['General', 'Hackathon']);
     expect(c.room.conn(design)).toBeNull();
 
     // what is written in Design reaches Meera, never Kabir's page
@@ -108,7 +114,7 @@ describe('sessions of a room', () => {
     await until(() => promptText(db.doc) === 'Slide outline');
     expect(promptFragment(db.doc).length).toBe(1);
     expect(await world.backendFor('kabir').loadSessionSnapshot(design)).toBeNull();
-    // General is untouched
+    // the room's own session is untouched
     expect(promptText((await ready(c.room, general)).doc)).toBe('');
   });
 
@@ -116,14 +122,15 @@ describe('sessions of a room', () => {
     const world = new MemoryServer(new MemoryHub());
     const a = await enter(world, 'aarav', 1, true);
     const b = await enter(world, 'meera', 2);
-    await until(() => b.room.getSnapshot().sessions.length === 1);
-    const general = b.room.getSnapshot().sessions[0]?.id ?? '';
+    await until(() => b.room.getSnapshot().sessions.length === 2);
+    const general = own(b.room);
     const res = await a.room.createSession('Code', ['aarav', 'meera']);
     if (!res.ok) throw new Error(res.reason);
     const code = res.session.id;
     await until(() => ids(b.room).includes('Code'));
-    // Meera stays in General; Aarav works in Code
-    expect(b.room.getSnapshot().activeId).toBe(general);
+    // Meera stays where she is (General opens first); Aarav works in Code
+    expect(b.room.getSnapshot().activeId).toBe(chat(b.room));
+    b.room.setActive(general);
     const ca = await ready(a.room, code);
     await ready(b.room, code);
     type(ca.doc, '/short a demo script');
@@ -155,8 +162,8 @@ describe('sessions of a room', () => {
     const world = new MemoryServer(new MemoryHub());
     const a = await enter(world, 'aarav', 1, true);
     const b = await enter(world, 'meera', 2);
-    await until(() => b.room.getSnapshot().sessions.length === 1);
-    const general = a.room.getSnapshot().sessions[0]?.id ?? '';
+    await until(() => b.room.getSnapshot().sessions.length === 2);
+    const general = own(a.room);
     await ready(a.room, general);
     const res = await a.room.createSession('Code', ['aarav', 'meera']);
     if (!res.ok) throw new Error(res.reason);
@@ -173,8 +180,8 @@ describe('sessions of a room', () => {
   it('room context reaches every session; a session can switch an item off for itself', async () => {
     const world = new MemoryServer(new MemoryHub());
     const a = await enter(world, 'aarav', 1, true);
-    await until(() => a.room.getSnapshot().sessions.length === 1);
-    const general = a.room.getSnapshot().sessions[0]?.id ?? '';
+    await until(() => a.room.getSnapshot().sessions.length === 2);
+    const general = own(a.room);
     const res = await a.room.createSession('Design', ['aarav']);
     if (!res.ok) throw new Error(res.reason);
     const [g, d] = [await ready(a.room, general), await ready(a.room, res.session.id)];
@@ -207,8 +214,8 @@ describe('sessions of a room', () => {
   it('a session is saved on the server and opens later with nobody else online', async () => {
     const world = new MemoryServer(new MemoryHub());
     const a = await enter(world, 'aarav', 1, true);
-    await until(() => a.room.getSnapshot().sessions.length === 1);
-    const general = a.room.getSnapshot().sessions[0]?.id ?? '';
+    await until(() => a.room.getSnapshot().sessions.length === 2);
+    const general = own(a.room);
     type((await ready(a.room, general)).doc, 'Saved words');
     const stored = world.sessionById(general)?.session;
     await until(() => (stored?.saves.length ?? 0) >= 1);
@@ -235,19 +242,30 @@ describe('sessions of a room', () => {
     });
     await until(() => !ids(b.room).includes('Design'));
     expect(b.room.conn(res.session.id)).toBeNull();
-    // Meera is moved to a session she is still in
+    // Meera is moved to a session she is still in (General first)
     expect(b.room.getSnapshot().activeId).toBe(b.room.getSnapshot().sessions[0]?.id);
-    // the first session cannot be deleted; others can
-    const generalId = a.room.getSnapshot().sessions.find((s) => s.isDefault)?.id ?? '';
-    expect(await a.room.deleteSession(generalId)).toEqual({ ok: false, reason: 'invalid' });
-    expect(await a.room.deleteSession(res.session.id)).toEqual({ ok: true });
-    await until(() => ids(a.room).length === 1);
+    expect(b.room.getSnapshot().sessions[0]?.kind).toBe('chat');
+    // General keeps its name; the default sessions keep everyone
+    const general = a.room.getSnapshot().sessions.find((s) => s.kind === 'chat')?.id ?? '';
+    expect(await a.room.updateSession(general, { name: 'Chat' })).toEqual({
+      ok: false,
+      reason: 'invalid',
+    });
+    const own = a.room.getSnapshot().sessions.find((s) => s.isDefault && s.kind === 'prompt');
+    expect(await a.room.updateSession(own?.id ?? '', { members: ['aarav'] })).toEqual({
+      ok: false,
+      reason: 'invalid',
+    });
+    expect(await a.room.updateSession(own?.id ?? '', { name: 'Pitch' })).toMatchObject({
+      ok: true,
+    });
+    await until(() => ids(b.room).includes('Pitch'));
   });
 
   it('a room saved before sessions existed: its first session takes the conversation over once', async () => {
     const world = new MemoryServer(new MemoryHub());
     const a = await enter(world, 'aarav', 1, true);
-    await until(() => a.room.getSnapshot().sessions.length === 1);
+    await until(() => a.room.getSnapshot().sessions.length === 2);
     a.room.stop();
     open.delete(a.room);
 
@@ -277,8 +295,8 @@ describe('sessions of a room', () => {
     stored.snapshot = Y.encodeStateAsUpdate(old);
 
     const b = await enter(world, 'meera', 2);
-    await until(() => b.room.getSnapshot().sessions.length === 1);
-    const general = b.room.getSnapshot().sessions[0]?.id ?? '';
+    await until(() => b.room.getSnapshot().sessions.length === 2);
+    const general = own(b.room);
     const g = await ready(b.room, general);
     await until(() => listTurns(g.doc).length === 1);
     expect(listTurns(g.doc)[0]?.answer).toBe('An old answer');

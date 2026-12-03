@@ -16,13 +16,33 @@ export class TestDb {
 
   private constructor(private readonly db: PGlite) {}
 
-  static async create(): Promise<TestDb> {
+  /**
+   * `before`: apply only the migrations whose file name sorts before it (the rest later with
+   * `migrateRest`), to test how a migration treats data made by the older schema.
+   */
+  static async create(options: { before?: string } = {}): Promise<TestDb> {
     const db = new PGlite();
     await db.exec(readFileSync(here('./shim.sql'), 'utf8'));
-    for (const file of readdirSync(MIGRATIONS).sort()) {
-      if (file.endsWith('.sql')) await db.exec(readFileSync(MIGRATIONS + file, 'utf8'));
+    const out = new TestDb(db);
+    out.pending = TestDb.files().filter((f) => options.before !== undefined && f >= options.before);
+    for (const file of TestDb.files()) {
+      if (!out.pending.includes(file)) await db.exec(readFileSync(MIGRATIONS + file, 'utf8'));
     }
-    return new TestDb(db);
+    return out;
+  }
+
+  private pending: string[] = [];
+
+  private static files(): string[] {
+    return readdirSync(MIGRATIONS)
+      .filter((f) => f.endsWith('.sql'))
+      .sort();
+  }
+
+  /** Applies the migrations held back by `create({ before })`. */
+  async migrateRest(): Promise<void> {
+    for (const file of this.pending) await this.db.exec(readFileSync(MIGRATIONS + file, 'utf8'));
+    this.pending = [];
   }
 
   async close(): Promise<void> {

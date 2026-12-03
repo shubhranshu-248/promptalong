@@ -124,3 +124,23 @@ export const LockIcon = () => (
     <path d="M8 11V8a4 4 0 0 1 8 0v3" />
   </Icon>
 );
+
+export const ChatIcon = () => (
+  <Icon width="16" height="16">
+    <path d="M4 5.5A2.5 2.5 0 0 1 6.5 3h11A2.5 2.5 0 0 1 20 5.5v8a2.5 2.5 0 0 1-2.5 2.5H10l-4.5 4v-4h0A1.5 1.5 0 0 1 4 14.5z" />
+  </Icon>
+);
+
+export const ReplyIcon = () => (
+  <Icon width="16" height="16">
+    <path d="M9 7 4 12l5 5" />
+    <path d="M4 12h10a6 6 0 0 1 6 6v1" />
+  </Icon>
+);
+
+export const SmileIcon = () => (
+  <Icon width="16" height="16">
+    <circle cx="12" cy="12" r="8.5" />
+    <path d="M8.5 14.5a4.5 4.5 0 0 0 7 0M9.5 9.5h.01M14.5 9.5h.01" />
+  </Icon>
+);

@@ -13,6 +13,7 @@ interface Session {
   id: string;
   name: string;
   is_default: boolean;
+  kind: string;
   members: string[];
 }
 const sessionsOf = (res: Json) => (res.sessions ?? []) as Session[];
@@ -32,19 +33,26 @@ async function roomWith(others: number) {
 }
 
 describe('sessions', () => {
-  it('a new room has a default "General" session with the host in it', async () => {
+  it('a new room has "General" (chat) and a session named after the room (prompt)', async () => {
     const { host, room } = await roomWith(0);
     const res = await db.call(host, 'list_sessions', room.id);
     expect(res.ok).toBe(true);
     expect(sessionsOf(res)).toEqual([
-      expect.objectContaining({ name: 'General', is_default: true, members: [host] }),
+      expect.objectContaining({ name: 'General', is_default: true, kind: 'chat', members: [host] }),
+      expect.objectContaining({
+        name: 'Hackathon pitch',
+        is_default: true,
+        kind: 'prompt',
+        members: [host],
+      }),
     ]);
   });
 
-  it('people who join are added to the default session', async () => {
+  it('people who join are added to both default sessions', async () => {
     const { host, room, people } = await roomWith(2);
-    const [general] = sessionsOf(await db.call(host, 'list_sessions', room.id));
+    const [general, own] = sessionsOf(await db.call(host, 'list_sessions', room.id));
     expect(general?.members).toEqual([host, ...people]);
+    expect(own?.members).toEqual([host, ...people]);
   });
 
   it('only the host creates sessions; members must have a seat; distinct people, at least one', async () => {
@@ -81,6 +89,7 @@ describe('sessions', () => {
     // b does not, through any door
     expect(sessionsOf(await db.call(b, 'list_sessions', room.id)).map((x) => x.name)).toEqual([
       'General',
+      'Hackathon pitch',
     ]);
     expect(await db.as(b, 'select * from public.sessions where id = $1', [s.id])).toEqual([]);
     expect(
@@ -121,11 +130,11 @@ describe('sessions', () => {
     await db.call(host, 'create_session', room.id, 'Two', [a, c, d]);
     const names = (who: string) =>
       db.call(who, 'list_sessions', room.id).then((r) => sessionsOf(r).map((x) => x.name));
-    expect(await names(a)).toEqual(['General', 'One', 'Two']);
-    expect(await names(b)).toEqual(['General', 'One']);
+    expect(await names(a)).toEqual(['General', 'Hackathon pitch', 'One', 'Two']);
+    expect(await names(b)).toEqual(['General', 'Hackathon pitch', 'One']);
   });
 
-  it('the host renames, moves people and deletes; members follow at once', async () => {
+  it('the host renames and moves people; members follow at once; nothing is deleted', async () => {
     const { host, room, people } = await roomWith(3);
     const [a, b, c] = people as [string, string, string];
     const s = sessionOf(await db.call(host, 'create_session', room.id, 'Draft', [a, b]));
@@ -157,15 +166,18 @@ describe('sessions', () => {
       members: [a],
     });
     expect(reason(await db.call(a, 'delete_session', s.id))).toBe('not_host');
-    expect(reason(await db.call(host, 'delete_session', s.id))).toBe('ok');
-    expect(await db.admin('select * from public.sessions where id = $1', [s.id])).toEqual([]);
+    expect(reason(await db.call(host, 'delete_session', s.id))).toBe('invalid');
+    expect(await db.admin('select id from public.sessions where id = $1', [s.id])).toEqual([
+      { id: s.id },
+    ]);
   });
 
-  it('the default session cannot be deleted; at most 24 sessions per room', async () => {
+  it('no session can be deleted; 24 more sessions besides the two defaults', async () => {
     const { host, room } = await roomWith(0);
-    const [general] = sessionsOf(await db.call(host, 'list_sessions', room.id));
+    const [general, own] = sessionsOf(await db.call(host, 'list_sessions', room.id));
     expect(reason(await db.call(host, 'delete_session', general?.id))).toBe('invalid');
-    for (let i = 1; i < 24; i++) {
+    expect(reason(await db.call(host, 'delete_session', own?.id))).toBe('invalid');
+    for (let i = 1; i <= 24; i++) {
       expect(reason(await db.call(host, 'create_session', room.id, `S${String(i)}`, [host]))).toBe(
         'ok',
       );
@@ -207,7 +219,7 @@ describe('rooms of 16', () => {
     expect(slots.map((s) => s.slot)).toEqual(Array.from({ length: 16 }, (_, i) => i + 1));
     const late = await db.user();
     expect(reason(await db.call(late, 'join_room', room.code, 'Late'))).toBe('full');
-    // everyone is in the first session: nobody joins a room with nothing to open
+    // everyone is in the default sessions: nobody joins a room with nothing to open
     const [general] = sessionsOf(await db.call(host, 'list_sessions', room.id));
     expect(general?.members).toHaveLength(16);
     // a session can hold the whole room

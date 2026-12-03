@@ -1,5 +1,6 @@
 import * as Y from 'yjs';
 import {
+  CHAT_REACTIONS,
   MAIN_BRANCH,
   addContextItem,
   addTurn,
@@ -13,12 +14,14 @@ import {
   lockedBy,
   markDeleted,
   markRemoved,
+  postMessage,
   readLocked,
   readSettings,
   removedPeople,
   setContextIncluded,
   setSystemLine,
   tipOf,
+  toggleReaction,
   upsertPerson,
   writeHost,
   writeLocked,
@@ -377,5 +380,46 @@ describe('access marks in the room document', () => {
 
     writeHost(doc, 'meera');
     expect(readSettings(doc)?.hostPid).toBe('meera');
+  });
+});
+
+describe('export of the General chat', () => {
+  it('messages with replies and reactions go into Markdown, JSON and the PDF model', () => {
+    const room = new Y.Doc();
+    initRoom(room, { name: 'Water project', sendPolicy: 'everyone', hostPid: 'p-a', createdAt: 1 });
+    upsertPerson(room, 'p-a', { name: 'Asha', slot: 1, joinedAt: 1 });
+    upsertPerson(room, 'p-b', { name: 'Ben', slot: 2, joinedAt: 2 });
+    const chat = new Y.Doc();
+    postMessage(chat, {
+      id: 'm1',
+      authorPid: 'p-a',
+      text: 'Three slides?',
+      at: Date.UTC(2026, 11, 2, 9),
+    });
+    postMessage(chat, {
+      id: 'm2',
+      authorPid: 'p-b',
+      text: 'Yes',
+      at: Date.UTC(2026, 11, 2, 9, 5),
+      replyTo: 'm1',
+    });
+    toggleReaction(chat, 'm2', CHAT_REACTIONS[0], 'p-a');
+    const source = { room, sessions: [{ name: 'General', doc: chat }] };
+    const options = { includeContext: true, includeAuthors: true, code: 'K7QM2X', exportedAt: 0 };
+    const md = exportMarkdown(source, options);
+    expect(md).toContain('**Asha** · 2026-12-02 09:00 UTC');
+    expect(md).toContain('**Ben** (reply to Asha) · 2026-12-02 09:05 UTC');
+    expect(md).toContain(`Reactions: ${CHAT_REACTIONS[0]} 1`);
+    expect(md).not.toContain('Nothing has been sent here yet.');
+    const json = JSON.parse(exportJson(source, options)) as {
+      sessions: { messages: { author: string; replyTo: string | null }[] }[];
+    };
+    expect(json.sessions[0]?.messages.map((m) => [m.author, m.replyTo])).toEqual([
+      ['Asha', null],
+      ['Ben', 'Asha'],
+    ]);
+    const model = exportModel(source, { ...options, includeAuthors: false });
+    expect(model.sessions[0]?.messages.map((m) => m.author)).toEqual(['Person 1', 'Person 2']);
+    expect(model.sessions[0]?.messages[1]?.reactionCount).toBe(1);
   });
 });

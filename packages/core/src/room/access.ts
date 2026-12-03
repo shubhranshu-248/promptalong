@@ -48,6 +48,19 @@ export function removedPeople(doc: Y.Doc): string[] {
   return out.sort();
 }
 
+/**
+ * The host is ending the room (ADR-013): written just before the server is asked, because a
+ * closed room's channel no longer passes changes on. Everyone who sees it asks the server at
+ * once; the server's answer decides.
+ */
+export function markEnding(doc: Y.Doc): void {
+  accessMap(doc).set('ending', true);
+}
+
+export function isMarkedEnding(doc: Y.Doc): boolean {
+  return accessMap(doc).get('ending') === true;
+}
+
 export function markDeleted(doc: Y.Doc): void {
   accessMap(doc).set('deleted', true);
 }

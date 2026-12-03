@@ -3,12 +3,14 @@ import {
   chooseSlot,
   initRoom,
   isMarkedDeleted,
+  isMarkedEnding,
   isMarkedRemoved,
   isOverCapacity,
   listContext,
   listPins,
   lockedBy,
   markDeleted,
+  markEnding,
   markRemoved,
   packState,
   peopleMap,
@@ -39,6 +41,7 @@ import type {
   RoomBackend,
   RoomInfo,
   SessionInfo,
+  SessionKind,
   SessionResult,
 } from '../backend/types';
 import {
@@ -63,6 +66,10 @@ export interface SessionView {
   id: string;
   name: string;
   isDefault: boolean;
+  /** 'chat' = General, a plain group chat; 'prompt' = a shared prompt */
+  kind: SessionKind;
+  /** messages (chat) that name this person and are not read yet */
+  mentions: number;
   members: string[];
   /** turns started or answered since this person last looked */
   unread: number;
@@ -102,7 +109,18 @@ export interface RoomSnapshot {
   activeId: string | null;
   /** answers kept for the whole room, newest first */
   pins: PinView[];
+  /** set once the room is closed (ended by the host, or after days without use): read-only */
+  closed: { at: number; reason: 'ended' | 'idle' } | null;
+  /** this visit found the room unused for 4+ days: for how many whole days */
+  quietDays: number | null;
 }
+
+/** A room nobody uses for this long closes (ADR-013); the notice shows from QUIET_NOTICE_MS. */
+export const IDLE_CLOSE_MS = 5 * 24 * 3600 * 1000;
+export const QUIET_NOTICE_MS = 4 * 24 * 3600 * 1000;
+/** the host may be away this long before the next person takes over (the server decides) */
+export const HOST_AWAY_MS = 60_000;
+const ENDING_FLUSH_MS = 400;
 
 export interface RosterEntry {
   name: string;
@@ -126,11 +144,14 @@ export interface RoomAccess {
   saveMaxWaitMs?: number;
 }
 
+/** heartbeat of everyone but the host; the host beats twice as often (it must not look away) */
 export const HEARTBEAT_MS = 30_000;
 export const SAVE_QUIET_MS = 10_000;
 export const SAVE_MAX_WAIT_MS = 30_000;
-/** the one session of a room that has no server (the demo, rooms on this device only) */
+/** the shared-prompt session of a room that has no server (the demo, rooms on this device only) */
 export const LOCAL_SESSION_ID = 'general';
+/** the General chat of a room on this device only */
+export const LOCAL_CHAT_ID = 'chat';
 const SNAPSHOT_ORIGIN = 'snapshot';
 
 export interface RoomSessionDeps {
@@ -195,6 +216,8 @@ export class RoomSession {
   private lastSending = '';
   /** sessions this page created: their prompt is prepared here */
   private readonly madeHere = new Set<string>();
+  private beats = 0;
+  private hostAway: ReturnType<typeof setTimeout> | null = null;
 
   constructor(deps: RoomSessionDeps) {
     this.deps = deps;
@@ -203,6 +226,9 @@ export class RoomSession {
     this.sync = new RoomSync(this.doc, this.awareness, deps.transport);
     const now = deps.now ?? Date.now;
     const remembered = peopleMap(this.doc).get(deps.pid);
+    const room = deps.access?.room;
+    // (server times are wall-clock times)
+    const now0 = Date.now();
     const given = deps.access?.slot ?? deps.slot ?? 0;
     const slot = given > 0 ? given : (remembered?.slot ?? 0);
     const me: AwarenessUser = {
@@ -231,6 +257,16 @@ export class RoomSession {
       sessionsLoaded: false,
       activeId: null,
       pins: [],
+      closed:
+        room?.closedAt != null && room.closedReason
+          ? { at: room.closedAt, reason: room.closedReason }
+          : null,
+      quietDays:
+        room?.lastActiveAt != null &&
+        room.closedAt == null &&
+        now0 - room.lastActiveAt > QUIET_NOTICE_MS
+          ? Math.floor((now0 - room.lastActiveAt) / (24 * 3600 * 1000))
+          : null,
     };
   }
 
@@ -302,9 +338,14 @@ export class RoomSession {
     if (!access) return;
     this.doc.on('update', this.onDocUpdate);
     void this.beat();
-    this.heartbeat = setInterval(() => {
-      void this.beat();
-    }, access.heartbeatMs ?? HEARTBEAT_MS);
+    // every half beat for the host, every beat for everyone else
+    this.heartbeat = setInterval(
+      () => {
+        this.beats += 1;
+        if (this.beats % 2 === 0 || this.isHost()) void this.beat();
+      },
+      (access.heartbeatMs ?? HEARTBEAT_MS) / 2,
+    );
     if (created) {
       this.unsaved += 1;
       void Promise.resolve(this.store?.whenSynced).then(() => this.save());
@@ -330,6 +371,7 @@ export class RoomSession {
     this.doc.off('update', this.onDocUpdate);
     if (this.heartbeat) clearInterval(this.heartbeat);
     if (this.beatLater) clearTimeout(this.beatLater);
+    if (this.hostAway) clearTimeout(this.hostAway);
     if (this.saveQuiet) clearTimeout(this.saveQuiet);
     if (this.saveLatest) clearTimeout(this.saveLatest);
     for (const c of this.conns.values()) c.stop();
@@ -414,18 +456,6 @@ export class RoomSession {
     return res;
   }
 
-  /** Host: delete a session (not the room's first one). */
-  async deleteSession(id: string): Promise<ActionResult> {
-    const access = this.managed;
-    if (!access) return { ok: false, reason: 'unavailable' };
-    const res = await access.backend.deleteSession(id);
-    if (res.ok && !this.stopped) {
-      this.signalSessions();
-      await this.loadSessions();
-    }
-    return res;
-  }
-
   /** Tells every open page at once that the session list changed (the server is the judge). */
   private signalSessions(): void {
     const map = this.doc.getMap<number>('sessions');
@@ -461,16 +491,30 @@ export class RoomSession {
       this.sessionsRev = res.rev;
       infos = res.sessions;
     } else {
-      infos = [
-        {
-          id: LOCAL_SESSION_ID,
-          roomId: this.code,
-          name: 'General',
-          isDefault: true,
-          members: [this.deps.pid],
-          createdAt: '',
-        },
-      ];
+      const prompt: SessionInfo = {
+        id: LOCAL_SESSION_ID,
+        roomId: this.code,
+        name: readSettings(this.doc)?.name ?? 'This room',
+        isDefault: true,
+        kind: 'prompt',
+        members: [this.deps.pid],
+        createdAt: '',
+      };
+      // the live demo keeps its one session; a room on this device has General too
+      infos = this.deps.sessionTransport
+        ? [prompt]
+        : [
+            {
+              id: LOCAL_CHAT_ID,
+              roomId: this.code,
+              name: 'General',
+              isDefault: true,
+              kind: 'chat',
+              members: [this.deps.pid],
+              createdAt: '',
+            },
+            prompt,
+          ];
     }
     this.infos = infos;
     this.applySessions();
@@ -492,8 +536,10 @@ export class RoomSession {
     if (!active || !ids.has(active)) {
       const remembered = this.deps.remember?.get(`promptalong:active:${this.code}`) ?? null;
       const mine = (s: SessionInfo) => s.members.includes(this.deps.pid);
+      // General first: plan there, then prompt in the room's session
       active =
         (remembered && ids.has(remembered) ? remembered : null) ??
+        this.infos.find((s) => s.isDefault && s.kind === 'chat' && mine(s))?.id ??
         this.infos.find((s) => s.isDefault && mine(s))?.id ??
         this.infos.find(mine)?.id ??
         this.infos[0]?.id ??
@@ -520,7 +566,9 @@ export class RoomSession {
       transport,
       room: this.doc,
       me: () => this.snapshot.me,
-      isDefault: info.isDefault,
+      kind: info.kind,
+      // the room's own session takes over a conversation kept in an older room copy
+      isDefault: info.isDefault && info.kind === 'prompt',
       // the page that made the session prepares its prompt; otherwise the host's page
       preparer: () =>
         this.madeHere.has(info.id) ||
@@ -574,12 +622,15 @@ export class RoomSession {
       if (!user || !v) return;
       viewing.set(v, [...(viewing.get(v) ?? []), user.pid]);
     });
+    const localName = this.managed ? null : readSettings(this.doc)?.name;
     const sessions: SessionView[] = this.infos.map((info) => {
       const s = this.conns.get(info.id)?.getSnapshot();
       return {
         id: info.id,
-        name: info.name,
+        name: info.id === LOCAL_SESSION_ID && localName ? localName : info.name,
         isDefault: info.isDefault,
+        kind: info.kind,
+        mentions: s?.mentions ?? 0,
         members: info.members,
         unread: s?.unread ?? 0,
         streaming: s?.streaming ?? false,
@@ -623,6 +674,36 @@ export class RoomSession {
       void this.loadSessions();
     }
     return res;
+  }
+
+  /**
+   * Host leaving: hands the room to `pid` first; only when that worked is the seat given back
+   * (ADR-013). The caller leaves the page.
+   */
+  async handOverAndLeave(pid: string): Promise<ActionResult> {
+    const res = await this.makeHost(pid);
+    if (res.ok) this.stop();
+    return res;
+  }
+
+  /** Host: ends the room for everyone (read-only from now on, deleted 30 days later). */
+  async endRoom(): Promise<ActionResult> {
+    const access = this.managed;
+    if (!access) return { ok: false, reason: 'unavailable' };
+    // the closed room's channel passes nothing on: tell everyone first, the server decides
+    markEnding(this.doc);
+    // (a moment for the mark to go out: once the room is closed its channel passes nothing on)
+    await new Promise((resolve) => setTimeout(resolve, ENDING_FLUSH_MS));
+    const res = await access.backend.endRoom(access.room.id);
+    if (res.ok && !this.stopped) {
+      this.update({ closed: { at: Date.now(), reason: 'ended' } });
+      void this.beat();
+    }
+    return res;
+  }
+
+  isHost(): boolean {
+    return readSettings(this.doc)?.hostPid === this.deps.pid;
   }
 
   async deleteRoom(): Promise<ActionResult> {
@@ -708,10 +789,37 @@ export class RoomSession {
     if (res.room.sessionsRev !== this.sessionsRev && this.sessionsRev !== -1) {
       void this.loadSessions();
     }
-    if (res.room.hostUid === this.deps.pid && readSettings(this.doc)) {
+    if (res.room.closedAt !== null && res.room.closedReason && !this.snapshot.closed) {
+      this.update({ closed: { at: res.room.closedAt, reason: res.room.closedReason } });
+    }
+    if (res.room.hostUid === this.deps.pid && readSettings(this.doc) && !this.snapshot.closed) {
       writeHost(this.doc, this.deps.pid);
       writeLocked(this.doc, res.room.locked, lockedBy(this.doc) ?? this.deps.pid);
     }
+  }
+
+  /**
+   * The host is not in the room right now: after HOST_AWAY_MS ask the server once more, so the
+   * next person (if that is this page) takes over at once instead of at the next heartbeat.
+   */
+  private watchHost(): void {
+    if (!this.managed || this.stopped || this.snapshot.closed) return;
+    const hostPid = readSettings(this.doc)?.hostPid;
+    const away =
+      hostPid !== undefined &&
+      hostPid !== this.deps.pid &&
+      !this.others().some((p) => p.pid === hostPid) &&
+      this.sync.state !== 'connecting' &&
+      this.sync.state !== 'offline';
+    if (!away) {
+      if (this.hostAway) clearTimeout(this.hostAway);
+      this.hostAway = null;
+      return;
+    }
+    this.hostAway ??= setTimeout(() => {
+      this.hostAway = null;
+      void this.beat();
+    }, HOST_AWAY_MS + 1500);
   }
 
   private isStopped(): boolean {
@@ -740,7 +848,19 @@ export class RoomSession {
     }
     this.refresh();
     if (isMarkedRemoved(this.doc, this.deps.pid) || isMarkedDeleted(this.doc)) void this.beat();
+    if (isMarkedEnding(this.doc) && !this.snapshot.closed && !this.endingChecks) {
+      // the mark is written just before the host asks the server: ask now and a moment later
+      this.endingChecks = true;
+      void this.beat();
+      for (const ms of [1500, 5000]) {
+        setTimeout(() => {
+          if (!this.stopped && !this.snapshot.closed) void this.beat();
+        }, ms);
+      }
+    }
   };
+
+  private endingChecks = false;
 
   private createRoom(create: CreateOptions): void {
     initRoom(this.doc, {
@@ -756,10 +876,13 @@ export class RoomSession {
     this.refresh();
     this.refreshSessions();
     this.scheduleSave();
+    this.watchHost();
   };
 
   private readonly onSettings = () => {
     this.refresh();
+    this.refreshSessions();
+    this.watchHost();
     for (const c of this.conns.values()) c.refresh();
   };
 

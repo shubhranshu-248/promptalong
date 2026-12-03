@@ -399,7 +399,28 @@ async function session(w: Writer, s: ExportModelSession, includeContext: boolean
     }
     w.rule();
   }
-  if (s.turns.length === 0)
+  for (const m of s.turns.length === 0 ? s.messages : []) {
+    w.keep(40);
+    const when = new Date(m.at).toISOString().slice(0, 16).replace('T', ' ');
+    await w.text(
+      [m.author, m.replyTo ? `reply to ${m.replyTo}` : '', `${when} UTC`]
+        .filter(Boolean)
+        .join(' · '),
+      { style: 'bold', size: 9.5, color: MUTED, after: 2 },
+    );
+    await w.text(m.text, { size: 10.5, after: m.reactionCount > 0 ? 2 : 8 });
+    if (m.reactionCount > 0) {
+      await w.text(
+        `${String(m.reactionCount)} ${m.reactionCount === 1 ? 'reaction' : 'reactions'}`,
+        {
+          size: 8.5,
+          color: MUTED,
+          after: 8,
+        },
+      );
+    }
+  }
+  if (s.turns.length === 0 && s.messages.length === 0)
     await w.text('Nothing has been sent here yet.', { color: MUTED, after: 8 });
   for (const t of s.turns) {
     w.keep(90);

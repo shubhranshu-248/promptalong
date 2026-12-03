@@ -39,6 +39,7 @@ const model = (answer: string, sessions = 1): ExportModel => ({
     name: sessions === 1 ? null : `Session ${String(i + 1)}`,
     instructions: '',
     context: [],
+    messages: [],
     turns: [
       {
         label: 'T1',

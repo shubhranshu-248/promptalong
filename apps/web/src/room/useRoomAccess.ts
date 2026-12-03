@@ -30,6 +30,13 @@ function recallSeat(code: string): { room: RoomInfo; uid: string; slot: number }
         hostUid: typeof v.room.hostUid === 'string' ? v.room.hostUid : '',
         locked: v.room.locked === true,
         sessionsRev: typeof v.room.sessionsRev === 'number' ? v.room.sessionsRev : 0,
+        lastActiveAt: null,
+        closedAt: typeof v.room.closedAt === 'number' ? v.room.closedAt : null,
+        closedReason:
+          v.room.closedReason === 'ended' || v.room.closedReason === 'idle'
+            ? v.room.closedReason
+            : null,
+        autoHostFrom: null,
       },
       uid: v.uid,
       slot: typeof v.slot === 'number' ? v.slot : 0,
