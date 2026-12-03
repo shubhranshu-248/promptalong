@@ -2,6 +2,9 @@ import {
   ByokProvider,
   CATALOG,
   DEFAULT_MODEL,
+  TEST_MODEL,
+  allowTestModel,
+  defaultModel,
   ENDPOINTS,
   MockProvider,
   OLLAMA_MAX_CONTEXT,
@@ -53,9 +56,24 @@ const req = (prompt: string) => ({
 });
 
 describe('catalog and room choice', () => {
-  it('the default model is a free mock model that exists in the catalog', () => {
+  it('the default model is a free in-browser model that exists in the catalog', () => {
     const model = CATALOG[DEFAULT_MODEL.kind].find((m) => m.id === DEFAULT_MODEL.model);
+    expect(DEFAULT_MODEL.kind).toBe('webllm');
     expect(model?.free).toBe(true);
+    expect(defaultModel()).toEqual(DEFAULT_MODEL);
+  });
+
+  it('the scripted test model is never offered and falls back unless tests allow it', () => {
+    expect(CATALOG.mock).toEqual([]);
+    expect(readModelChoice({ ...TEST_MODEL })).toEqual(DEFAULT_MODEL);
+    allowTestModel(true);
+    try {
+      expect(defaultModel()).toEqual(TEST_MODEL);
+      expect(readModelChoice({ ...TEST_MODEL })).toEqual(TEST_MODEL);
+      expect(modelLimits(TEST_MODEL)).toEqual({ contextWindow: 1_048_576, counting: 'estimate' });
+    } finally {
+      allowTestModel(false);
+    }
   });
 
   it('a room model choice has no field that could hold a key', () => {
@@ -89,7 +107,6 @@ describe('catalog and room choice', () => {
   });
 
   it('limits: the context window and how tokens can be counted before sending', () => {
-    expect(modelLimits(DEFAULT_MODEL)).toEqual({ contextWindow: 1_048_576, counting: 'estimate' });
     expect(modelLimits({ kind: 'byok', endpoint: 'openai', model: 'gpt-4o-mini' })).toEqual({
       contextWindow: 128_000,
       counting: 'encoding',
@@ -115,7 +132,8 @@ describe('catalog and room choice', () => {
   });
 
   it('labels', () => {
-    expect(modelLabel(DEFAULT_MODEL)).toBe('Demo model');
+    expect(modelLabel(DEFAULT_MODEL)).toBe('In-browser · Qwen 2.5 0.5B (smallest)');
+    expect(modelLabel(TEST_MODEL)).toBe('Test model');
     expect(modelLabel({ kind: 'byok', endpoint: 'groq', model: 'openai/gpt-oss-120b' }, true)).toBe(
       'Groq',
     );
