@@ -2,7 +2,6 @@ import { buttonClass, Card, Chip } from '@promptalong/ui';
 import { Link } from 'react-router';
 import { SiteFooter } from '../components/SiteFooter';
 import { SiteNav } from '../components/SiteNav';
-import { REPO_URL } from '../site';
 import { PUBLIC_PAGES } from '../site/pages';
 import { usePageMeta } from '../site/usePageMeta';
 
@@ -112,19 +111,7 @@ export function About() {
 
         <h2 className="mt-10 text-xl font-bold">Built with</h2>
         <p className="mt-2.5 text-sm text-text-muted">
-          React, TypeScript, Yjs, TipTap, Supabase and Vercel. Source code on{' '}
-          <a href={REPO_URL} className="text-accent underline">
-            GitHub
-          </a>{' '}
-          under the MIT licence. Read the{' '}
-          <a href={`${REPO_URL}/blob/main/docs/case-study.md`} className="text-accent underline">
-            case study
-          </a>{' '}
-          and{' '}
-          <a href={`${REPO_URL}/blob/main/docs/architecture.md`} className="text-accent underline">
-            architecture
-          </a>{' '}
-          docs for details on how it works.
+          React, TypeScript, Yjs, TipTap, Supabase and Vercel.
         </p>
 
         <h2 className="mt-10 text-xl font-bold">Team</h2>
