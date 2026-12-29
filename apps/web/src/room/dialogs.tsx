@@ -1,4 +1,5 @@
 import * as Dialog from '@radix-ui/react-dialog';
+import { siteOrigin } from '../native';
 import { QrCode } from './QrCode';
 import { formatRoomCode } from '@promptalong/core';
 import { Button, cx } from '@promptalong/ui';
@@ -94,7 +95,7 @@ export function ShareDialog({
   code: string;
   here: number;
 }) {
-  const link = `${window.location.origin}/r/${code}`;
+  const link = `${siteOrigin()}/r/${code}`;
   const [copied, copy] = useCopy();
   const [big, setBig] = useState(false);
   return (

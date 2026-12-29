@@ -46,6 +46,7 @@ import type {
   SessionInfo,
   SessionKind,
   SessionResult,
+  ReportInput,
 } from '../backend/types';
 import {
   readActivity,
@@ -581,6 +582,9 @@ export class RoomSession {
         const access = this.managed;
         if (access) access.backend.noteSend(access.room.id);
       },
+      onAnswer: (note) => {
+        this.managed?.backend.noteAnswer(this.managed.room.id, note);
+      },
       // the room's own session takes over a conversation kept in an older room copy
       isDefault: info.isDefault && info.kind === 'prompt',
       // the page that made the session prepares its prompt; otherwise the host's page
@@ -761,6 +765,13 @@ export class RoomSession {
       void this.beat();
     }
     return res;
+  }
+
+  /** Tells the site's admin about this room or a person in it. */
+  async report(report: ReportInput): Promise<ActionResult> {
+    const access = this.managed;
+    if (!access) return { ok: false, reason: 'unavailable' };
+    return access.backend.reportRoom(access.room.id, report);
   }
 
   isHost(): boolean {

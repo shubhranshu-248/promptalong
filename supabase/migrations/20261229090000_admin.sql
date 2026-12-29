@@ -636,6 +636,13 @@ as $$
     from public.admins a
     join auth.users u on u.id = a.uid
     where a.uid = (select auth.uid()) and u.is_anonymous is not true
+      -- with two-step sign-in set up, the password alone is not enough
+      and (
+        (select auth.jwt() ->> 'aal') = 'aal2'
+        or not exists (
+          select 1 from auth.mfa_factors f where f.user_id = u.id and f.status::text = 'verified'
+        )
+      )
   );
 $$;
 

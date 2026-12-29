@@ -3,6 +3,7 @@ import { Button, buttonClass } from '@promptalong/ui';
 import type { ReactNode } from 'react';
 import { Link } from 'react-router';
 import type { AccessFailure } from '../backend';
+import { useSiteConfig } from '../site/config';
 
 function Blocked({
   testId,
@@ -52,6 +53,7 @@ export function RoomBlocked({
   name?: string | undefined;
   onRetry?: (() => void) | undefined;
 }) {
+  const site = useSiteConfig();
   const room = name ? `"${name}"` : 'this room';
   const again = onRetry ? <Button onClick={onRetry}>Try again</Button> : null;
   switch (reason) {
@@ -95,8 +97,8 @@ export function RoomBlocked({
     case 'ended':
       return (
         <Blocked testId="room-ended" badge="■" title="This room has ended" actions={start(true)}>
-          {name ? `"${name}"` : 'This room'} was ended by its host or closed after 5 days without
-          use. Only the people who were in it can still open it, read-only.
+          {name ? `"${name}"` : 'This room'} was ended by its host or closed after {site.idleDays}{' '}
+          days without use. Only the people who were in it can still open it, read-only.
         </Blocked>
       );
     case 'removed':
@@ -147,6 +149,42 @@ export function RoomBlocked({
           try again.
         </Blocked>
       );
+    case 'banned':
+      return (
+        <Blocked
+          testId="room-banned"
+          badge="–"
+          title="Rooms are closed to you"
+          actions={
+            <Link to="/contact" className={buttonClass({ variant: 'primary' })}>
+              Write to us
+            </Link>
+          }
+        >
+          This browser was blocked for breaking the Acceptable Use Policy. If you think this is a
+          mistake, write to us and we will look at it.
+        </Blocked>
+      );
+    case 'maintenance':
+    case 'create-off':
+    case 'join-off':
+      return (
+        <Blocked
+          testId="room-paused"
+          badge="…"
+          title={
+            reason === 'maintenance' ? 'We are working on PromptAlong' : 'Closed for the moment'
+          }
+          actions={again}
+        >
+          {reason === 'maintenance'
+            ? site.maintenanceMessage.trim() ||
+              'Rooms open again soon. Rooms that are already open keep working.'
+            : reason === 'create-off'
+              ? 'New rooms are switched off for a while. Please come back later.'
+              : 'New people cannot join rooms for a while. Please come back later.'}
+        </Blocked>
+      );
     case 'unavailable':
     case 'code-taken':
       return (
@@ -179,8 +217,8 @@ export function RoomBlocked({
             </>
           }
         >
-          Check the code with your teammate - codes are 6 letters and numbers. Rooms close after 5
-          days without use and are deleted 30 days later.
+          Check the code with your teammate - codes are 6 letters and numbers. Rooms close after{' '}
+          {site.idleDays} days without use and are deleted {site.keepDays} days later.
         </Blocked>
       );
   }

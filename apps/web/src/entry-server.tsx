@@ -21,8 +21,10 @@ export { PUBLIC_PAGES } from './site/pages';
 export async function render(
   path: string,
   legal: Partial<Record<LegalSlug, LegalPageData>>,
+  config: unknown = null,
 ): Promise<{ html: string; hydration: HydrationState; status: number }> {
   globalThis.__PA_LEGAL__ = legal;
+  globalThis.__PA_CONFIG__ = config;
   const handler = createStaticHandler(routes);
   const context = await handler.query(new Request(`https://promptalong.local${path}`));
   if (context instanceof Response) throw new Error(`${path}: redirect, not a page`);

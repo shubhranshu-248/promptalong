@@ -15,6 +15,10 @@
       "destination": "/app.html"
     },
     {
+      "source": "/pa-control",
+      "destination": "/app.html"
+    },
+    {
       "source": "/r/:path*",
       "destination": "/app.html"
     }
@@ -39,7 +43,7 @@
       ]
     },
     {
-      "source": "/(r/.*|new|app)",
+      "source": "/(r/.*|new|app|pa-control)",
       "headers": [
         {
           "key": "X-Robots-Tag",

@@ -23,6 +23,7 @@ export {
   type SendRequest,
   type SendResult,
   type StreamChunkLike,
+  type AnswerNumbers,
 } from './coordinator';
 export {
   ASK_MAX_AGE_MS,

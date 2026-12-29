@@ -35,5 +35,11 @@ export const routes: RouteObject[] = [
     HydrateFallback: Loading,
     lazy: async () => ({ Component: (await import('./routes/Contact')).Contact }),
   },
+  // the admin panel: not linked anywhere, not for search engines; the database decides who gets in
+  {
+    path: '/pa-control',
+    HydrateFallback: Loading,
+    lazy: async () => ({ Component: (await import('./admin/AdminPage')).AdminPage }),
+  },
   { path: '*', element: <NotFound /> },
 ];

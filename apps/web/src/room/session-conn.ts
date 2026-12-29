@@ -18,6 +18,7 @@ import {
   setRoomModel,
   turnLabels,
   unpackState,
+  type AnswerNumbers,
   type ChatMessageView,
   type ContextItemView,
   type LockHolder,
@@ -33,7 +34,7 @@ import {
 } from '@promptalong/providers';
 import { Awareness } from 'y-protocols/awareness';
 import * as Y from 'yjs';
-import type { ActionResult, SessionKind } from '../backend/types';
+import type { ActionResult, AnswerNote, SessionKind } from '../backend/types';
 import {
   readActivity,
   readUser,
@@ -109,6 +110,8 @@ export interface SessionConnDeps {
   kind?: SessionKind;
   /** other pages that could call the model at the same moment (the host's other tabs) */
   rivals?: () => number;
+  /** called when an answer this page asked a model for has ended, with its numbers */
+  onAnswer?: (note: AnswerNote) => void;
   /** called after this page started a Send (counted for the home page's numbers) */
   onSent?: () => void;
   /** this page prepares the session's prompt when it has none (the host's page) */
@@ -196,6 +199,15 @@ export class SessionConn {
 
   noteSent(): void {
     this.deps.onSent?.();
+  }
+
+  /** speed and size of an answer for the site's numbers: never any content */
+  noteAnswer(choice: RoomModelChoice, numbers: AnswerNumbers): void {
+    this.deps.onAnswer?.({
+      ...numbers,
+      provider: choice.kind === 'byok' ? (choice.endpoint ?? 'custom') : choice.kind,
+      model: choice.model,
+    });
   }
 
   get kind(): SessionKind {

@@ -13,6 +13,7 @@ import {
   SearchIcon,
   SidebarIcon,
 } from './icons';
+import { siteOrigin } from '../native';
 import type { PersonView } from './session';
 
 const ACTIVITY: Record<PersonView['activity'], string> = {
@@ -192,7 +193,7 @@ export function Sidebar({
   onSearch?: () => void;
 }) {
   const [copied, copy] = useCopied();
-  const link = `${window.location.origin}/r/${code}`;
+  const link = `${siteOrigin()}/r/${code}`;
   const self = people.find((p) => p.me);
   return (
     <aside

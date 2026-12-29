@@ -36,6 +36,7 @@ import * as Y from 'yjs';
 import { ContextPanel, type PanelTab } from '../context/ContextPanel';
 import { useContextBudget } from '../context/useContextBudget';
 import { matchesMedia, useMedia } from '../context/useMedia';
+import { siteOrigin } from '../native';
 import { useKeyStore } from '../keys/useKeyStore';
 import { AddKeyDialog, ModelDialog } from '../models/ModelDialog';
 import { hasKeyFor } from '../models/readiness';
@@ -52,6 +53,9 @@ import {
 import { RoomBlocked } from './access';
 import { ChatView } from './ChatView';
 import { Composer } from './Composer';
+import { ReportDialog } from './ReportDialog';
+import { useSiteConfig } from '../site/config';
+import { SiteBanner } from '../components/SiteBanner';
 import { DialogShell, RenameDialog, ShareDialog } from './dialogs';
 import { CheckIcon, LinkIcon, MoreIcon, SidebarIcon } from './icons';
 import { saveDisplayName } from './identity';
@@ -133,6 +137,7 @@ function RoomMenu({
   onRename,
   onLeave,
   onExport,
+  onReport,
   showAuthors,
   onShowAuthors,
   lock,
@@ -144,6 +149,8 @@ function RoomMenu({
   onRename: () => void;
   onLeave: () => void;
   onExport: () => void;
+  /** (rooms on a server) */
+  onReport?: (() => void) | undefined;
   showAuthors: boolean;
   onShowAuthors: (show: boolean) => void;
   /** host of a room with a server: lock or unlock */
@@ -223,6 +230,11 @@ function RoomMenu({
             ))}
           </Menu.RadioGroup>
           <Menu.Separator className="mx-1 my-1.5 h-px bg-border" />
+          {onReport ? (
+            <Menu.Item className={menuItem} onSelect={onReport} data-testid="menu-report">
+              Report a problem…
+            </Menu.Item>
+          ) : null}
           <Menu.Item className={cx(menuItem, 'text-danger')} onSelect={onLeave}>
             Leave room
           </Menu.Item>
@@ -388,7 +400,9 @@ function EmptyRoom({
   onStarter: (text: string) => void;
 }) {
   const [copied, setCopied] = useState(false);
-  const link = code ? `${window.location.origin}/r/${code}` : '';
+  const link = code ? `${siteOrigin()}/r/${code}` : '';
+  const { promptIdeas } = useSiteConfig();
+  const ideas = promptIdeas.length > 0 ? promptIdeas : STARTERS;
   return (
     <div className="mx-auto flex w-full max-w-[640px] flex-col items-center pt-[10vh] text-center max-md:pt-[6vh]">
       <h2 className="text-[30px] font-semibold tracking-[-0.03em] max-md:text-[24px]">
@@ -408,7 +422,7 @@ function EmptyRoom({
           className="mt-8 grid w-full grid-cols-1 gap-2.5 md:grid-cols-3"
           aria-label="Prompt ideas"
         >
-          {STARTERS.map((text) => (
+          {ideas.map((text) => (
             <li key={text}>
               <button
                 type="button"
@@ -491,6 +505,8 @@ function RoomWorkspace({
   openShare: boolean;
 }) {
   const ss = useSessionSnapshot(session, conn);
+  const site = useSiteConfig();
+  const [reportOpen, setReportOpen] = useState(false);
   const navigate = useNavigate();
   const [params] = useSearchParams();
   const [shareOpen, setShareOpen] = useState(openShare);
@@ -895,6 +911,13 @@ function RoomWorkspace({
               setExportUsed(true);
               setExportOpen(true);
             }}
+            onReport={
+              snap.managed
+                ? () => {
+                    setReportOpen(true);
+                  }
+                : undefined
+            }
             showAuthors={showAuthors}
             onShowAuthors={setShowAuthors}
             lock={canManage ? { locked: snap.locked, toggle: toggleLock } : undefined}
@@ -925,19 +948,19 @@ function RoomWorkspace({
             <span>
               <b>
                 {closed.reason === 'idle'
-                  ? 'This room closed after 5 days without use.'
+                  ? `This room closed after ${String(site.idleDays)} days without use.`
                   : `This room was ended on ${new Date(closed.at).toLocaleDateString()}.`}
               </b>{' '}
               It is read-only. Export what you want to keep before{' '}
-              {new Date(closed.at + 30 * 24 * 3600 * 1000).toLocaleDateString()}, when it is
-              deleted.
+              {new Date(closed.at + site.keepDays * 24 * 3600 * 1000).toLocaleDateString()}, when it
+              is deleted.
             </span>
           </Notice>
         ) : snap.quietDays !== null && !quietSeen ? (
           <Notice tone="warn" testId="quiet-banner">
             <span>
-              Nobody used this room for {snap.quietDays} days. Rooms close after 5 days without use;
-              being here keeps it open.
+              Nobody used this room for {snap.quietDays} days. Rooms close after {site.idleDays}{' '}
+              days without use; being here keeps it open.
             </span>
             <button
               type="button"
@@ -1195,6 +1218,17 @@ function RoomWorkspace({
         </div>
       </div>
 
+      <SiteBanner />
+      {snap.managed ? (
+        <ReportDialog
+          open={reportOpen}
+          onOpenChange={setReportOpen}
+          people={Object.entries(snap.roster)
+            .filter(([pid]) => pid !== me.pid)
+            .map(([pid, r]) => ({ pid, name: r.name }))}
+          onReport={(report) => session.report(report)}
+        />
+      ) : null}
       <ShareDialog
         open={shareOpen}
         onOpenChange={setShareOpen}

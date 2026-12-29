@@ -97,11 +97,35 @@ async function legalPages() {
   );
 }
 
+/** The admin panel's settings (credit line, About text), so the finished pages have them already. */
+async function siteConfig() {
+  const url = process.env.VITE_SUPABASE_URL?.trim();
+  const key = process.env.VITE_SUPABASE_ANON_KEY?.trim();
+  if (!url || !key) return null;
+  try {
+    const res = await fetch(`${url.replace(/\/$/u, '')}/rest/v1/rpc/public_config`, {
+      method: 'POST',
+      headers: {
+        apikey: key,
+        authorization: `Bearer ${key}`,
+        'content-type': 'application/json',
+      },
+      body: '{}',
+    });
+    if (!res.ok) return null;
+    // an announcement or a switch belongs to the moment, not to a page built hours ago
+    const { credit_line, about, prompt_ideas } = await res.json();
+    return { credit_line, about, prompt_ideas };
+  } catch {
+    return null;
+  }
+}
+
 const { render, PUBLIC_PAGES, FAQ } = await import(
   pathToFileURL(join(ssrDir, 'entry-server.js')).href
 );
 const template = readFileSync(join(outDir, 'index.html'), 'utf8');
-const legal = await legalPages();
+const [legal, config] = await Promise.all([legalPages(), siteConfig()]);
 
 function head(page, extra = '') {
   const url = `${SITE_URL}${page.path === '/' ? '/' : page.path}`;
@@ -191,8 +215,8 @@ const pages = [
 
 for (const [key, file] of pages) {
   const page = PUBLIC_PAGES[key];
-  const { html, hydration } = await render(page.path, legal);
-  const data = `<script id="pa-data" type="application/json">${scriptJson({ path: page.path, hydration })}</script>`;
+  const { html, hydration } = await render(page.path, legal, config);
+  const data = `<script id="pa-data" type="application/json">${scriptJson({ path: page.path, hydration, config })}</script>`;
   const out = head(page, fonts + structured(key)).replace(
     '<div id="root"></div>',
     `<div id="root">${html}</div>\n    ${data}`,

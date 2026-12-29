@@ -75,6 +75,17 @@ describe('who is an admin', () => {
     await db.admin('delete from public.admins where uid = $1', [u]);
   });
 
+  it('with two-step sign-in set up, the password alone is refused', async () => {
+    await db.admin(`insert into auth.mfa_factors (user_id, status) values ($1, 'verified')`, [
+      boss,
+    ]);
+    expect(reason(await db.call(boss, 'admin_me'))).toBe('not_admin');
+    db.aal = 'aal2';
+    expect(reason(await db.call(boss, 'admin_me'))).toBe('ok');
+    db.aal = 'aal1';
+    await db.admin('delete from auth.mfa_factors where user_id = $1', [boss]);
+  });
+
   it('no admin table can be read directly', async () => {
     for (const t of [
       'admins',

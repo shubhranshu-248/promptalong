@@ -70,6 +70,17 @@ export interface SendRequest {
    * error). Called only while nothing has been answered yet.
    */
   refit?: (error: unknown) => number | null;
+  /** how the model did, once per answer that ended or failed (numbers only) */
+  ended?: (result: AnswerNumbers) => void;
+}
+
+export interface AnswerNumbers {
+  ok: boolean;
+  input: number;
+  output: number;
+  /** time to the first word (null = none came) */
+  firstMs: number | null;
+  totalMs: number;
 }
 
 export type SendResult =
@@ -323,6 +334,16 @@ export class StreamCoordinator {
     let usage: StreamChunkLike['usage'];
     let cut = false;
     let firstAt: number | null = null;
+    const startedAt = Date.now();
+    const tell = (ok: boolean) => {
+      req.ended?.({
+        ok,
+        input: usage?.input ?? 0,
+        output: usage?.output ?? 0,
+        firstMs: firstAt === null ? null : firstAt - startedAt,
+        totalMs: Date.now() - startedAt,
+      });
+    };
     let flushedAt = Number.NEGATIVE_INFINITY;
     let cancelFlush: (() => void) | null = null;
     const flush = () => {
@@ -379,6 +400,7 @@ export class StreamCoordinator {
         ...(usage ? { usage } : {}),
         ...(cut ? { cut } : {}),
       });
+      tell(true);
     } catch (error) {
       const reason = this.active?.reason;
       if (reason === 'left' || this.destroyed) {
@@ -404,6 +426,7 @@ export class StreamCoordinator {
           error: req.describeError(error),
           durationMs: this.o.now() - started,
         });
+        tell(false);
       }
     }
   }

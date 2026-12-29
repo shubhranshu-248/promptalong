@@ -14,6 +14,8 @@
 //     closing after RELAY_IDLE_MS without use, host passing on after RELAY_HOST_AWAY_MS
 //   * the site functions of 20261203090000_legal_contact_stats.sql: list_legal_pages (from
 //     apps/web/content/legal), accept_terms, submit_contact, note_send, public_stats
+//   * from 20261229090000_admin.sql: public_config (standard settings), report_room, note_answer,
+//     note_call, report_error. The admin functions are not here (tests answer them themselves)
 //   * a channel per session (`?room=session:{id}`): members and the host only; nothing is
 //     passed on in a closed room
 // The caller's browser id (`uid` in the body) stands in for a signed-in user. Everything is
@@ -77,7 +79,7 @@ const sendsByDay = new Map();
 /** room id -> created (ms) */
 const createdAt = new Map();
 /** functions anyone may call, without an anonymous user */
-const PUBLIC = new Set(['list_legal_pages', 'public_stats']);
+const PUBLIC = new Set(['list_legal_pages', 'public_stats', 'public_config']);
 const roomJson = (r) => ({
   id: r.id,
   code: r.code,
@@ -406,6 +408,50 @@ const api = {
     const day = new Date().toISOString().slice(0, 10);
     sendsByDay.set(day, (sendsByDay.get(day) ?? 0) + 1);
     return { ok: true };
+  },
+
+  note_answer({ uid, room: id }) {
+    const me = rooms.get(id)?.members.get(uid);
+    return me && seated(me) ? { ok: true } : fail('not_member');
+  },
+
+  note_call({ uid, room: id }) {
+    const me = rooms.get(id)?.members.get(uid);
+    return me && seated(me) ? { ok: true } : fail('not_member');
+  },
+
+  report_room({ uid, room: id, category, message, person }) {
+    const room = rooms.get(id);
+    if (!room?.members.has(uid)) return fail('not_member');
+    if (
+      !['abuse', 'sexual', 'illegal', 'spam', 'privacy', 'other'].includes(category) ||
+      String(message ?? '').length > 1000 ||
+      (person && !room.members.has(person))
+    ) {
+      return fail('invalid');
+    }
+    return rateLimited(uid, 'report', 5, true) ? fail('rate_limited') : { ok: true };
+  },
+
+  report_error() {
+    return { ok: true };
+  },
+
+  // the settings the admin panel changes in the database: here always the standard ones
+  public_config() {
+    return {
+      maintenance: false,
+      maintenance_message: '',
+      allow_create: true,
+      allow_join: true,
+      allow_voice: true,
+      banner: { on: false, text: '', tone: 'info' },
+      room_idle_days: 5,
+      keep_closed_days: 30,
+      prompt_ideas: [],
+      credit_line: '',
+      about: '',
+    };
   },
 
   public_stats() {

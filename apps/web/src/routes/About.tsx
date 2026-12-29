@@ -2,6 +2,8 @@ import { buttonClass, Card, Chip } from '@promptalong/ui';
 import { Link } from 'react-router';
 import { SiteFooter } from '../components/SiteFooter';
 import { SiteNav } from '../components/SiteNav';
+import { useSiteConfig } from '../site/config';
+import { LegalMarkdown } from '../site/LegalMarkdown';
 import { PUBLIC_PAGES } from '../site/pages';
 import { usePageMeta } from '../site/usePageMeta';
 
@@ -33,6 +35,23 @@ const HIGHLIGHTS = [
 /** /about: what PromptAlong is, its features, privacy, and who built it. */
 export function About() {
   usePageMeta(PUBLIC_PAGES.about);
+  // the admin panel can replace the page's text
+  const custom = useSiteConfig().about.trim();
+  if (custom) {
+    return (
+      <>
+        <SiteNav />
+        <main className="mx-auto max-w-[720px] px-4 pt-6 pb-12 md:px-8 md:pt-8">
+          <Chip tone="accent">About</Chip>
+          <h1 className="mt-3.5 mb-5 text-[32px] font-bold md:text-[44px]">
+            One prompt, many hands.
+          </h1>
+          <LegalMarkdown text={custom} />
+        </main>
+        <SiteFooter />
+      </>
+    );
+  }
   return (
     <>
       <SiteNav />

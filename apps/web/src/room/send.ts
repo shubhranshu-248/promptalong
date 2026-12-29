@@ -104,6 +104,9 @@ export function sendPrompt(
     stream: (body, signal) => provider.stream(body, signal),
     clearPrompt: retry === undefined,
     describeError,
+    ended: (numbers) => {
+      if (choice.kind !== 'mock') session.noteAnswer(choice, numbers);
+    },
     // The provider takes less than expected (a free plan, a smaller window): build the request
     // again to fit, and remember the size so the next one fits from the start.
     refit: (error) => {
