@@ -369,7 +369,11 @@ describe('Send with context', () => {
       describeError: () => ({ code: 'other', message: 'x' }),
     });
     expect(res.ok).toBe(true);
-    await until(() => listTurns(b.doc)[0]?.status === 'done');
+    // (the hashes are worked out while the model is already answering)
+    await until(() => {
+      const t = listTurns(b.doc)[0];
+      return t?.status === 'done' && t.requestHash !== '';
+    });
 
     expect(posted).toEqual([shown]);
     const turn = listTurns(b.doc)[0];
