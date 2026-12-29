@@ -50,6 +50,8 @@ import {
   setThemePreference,
   type ThemePreference,
 } from '../theme';
+import { CallBar } from '../voice/CallBar';
+import { callsSupported, useVoice } from '../voice/useVoice';
 import { RoomBlocked } from './access';
 import { ChatView } from './ChatView';
 import { Composer } from './Composer';
@@ -556,6 +558,11 @@ function RoomWorkspace({
       clearTimeout(timer);
     };
   }, [accessNotice]);
+  const voiceOn = site.allowVoice && snap.managed && callsSupported();
+  const voice = useVoice(session, snap, conn, voiceOn, setAccessNotice);
+  const dictateBusy = () => {
+    setAccessNotice('Your phone’s microphone is in use by the call. Leave the call to speak text.');
+  };
   const wideScreen = useMedia('(min-width: 1100px)');
   const xl = useMedia('(min-width: 1280px)');
   const [sidebarOpen, setSidebarOpen] = useState(() => matchesMedia('(min-width: 1100px)'));
@@ -988,6 +995,14 @@ function RoomWorkspace({
           </Notice>
         ) : null}
 
+        <CallBar
+          voice={voice}
+          snap={snap}
+          sessionId={conn.id}
+          isHost={iAmHost}
+          allowed={voiceOn && !isChat && closed === null}
+        />
+
         <div className="flex min-h-0 flex-1">
           <main
             className="flex min-h-0 min-w-0 flex-1 flex-col overflow-y-auto"
@@ -996,6 +1011,8 @@ function RoomWorkspace({
           >
             {isChat ? (
               <ChatView
+                inCall={voice.call !== null}
+                onDictateBusy={dictateBusy}
                 conn={conn}
                 messages={ss.messages}
                 people={Object.entries(snap.roster).map(([pid, r]) => ({
@@ -1169,6 +1186,16 @@ function RoomWorkspace({
                           />
                         </>
                       }
+                      onCall={
+                        voiceOn && voice.call === null && voice.here.length === 0
+                          ? voice.join
+                          : null
+                      }
+                      inCall={voice.call !== null}
+                      onDictated={(text) => {
+                        addToPrompt(conn, text, me.pid);
+                      }}
+                      onDictateBusy={dictateBusy}
                       onSend={() => {
                         send();
                       }}

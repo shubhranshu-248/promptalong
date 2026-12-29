@@ -69,6 +69,7 @@ export class RoomSync {
   private readonly knownPeers = new Set<string>();
   private _state: SyncState = 'offline';
   private readonly stateListeners = new Set<Listener<SyncState>>();
+  private readonly signalListeners = new Set<(from: string, data: string) => void>();
   private readonly cleanups: (() => void)[] = [];
   private destroyed = false;
 
@@ -139,6 +140,17 @@ export class RoomSync {
     return n;
   }
 
+  /** A message for one other page, outside the document (voice calls). It may get lost. */
+  signal(to: string, data: string): void {
+    if (this.transport.status !== 'online' || this.destroyed) return;
+    this.send({ t: 'rtc', from: this.id, to, d: encode64(new TextEncoder().encode(data)) });
+  }
+
+  onSignal(listener: (from: string, data: string) => void): () => void {
+    this.signalListeners.add(listener);
+    return () => this.signalListeners.delete(listener);
+  }
+
   onState(listener: Listener<SyncState>): () => void {
     this.stateListeners.add(listener);
     return () => this.stateListeners.delete(listener);
@@ -188,6 +200,7 @@ export class RoomSync {
     this.resyncTimer?.();
     this.transport.disconnect();
     this.stateListeners.clear();
+    this.signalListeners.clear();
   }
 
   private setState(state: SyncState): void {
@@ -318,6 +331,12 @@ export class RoomSync {
           }
           if (last === undefined || seq > last) this.lastSeq.set(m.from, seq);
           if (this._state === 'alone' || this._state === 'connecting') this.setState('synced');
+          break;
+        }
+        case 'rtc': {
+          if (m.to !== this.id) break;
+          const text = new TextDecoder().decode(data);
+          for (const l of this.signalListeners) l(m.from, text);
           break;
         }
         case 'aw': {

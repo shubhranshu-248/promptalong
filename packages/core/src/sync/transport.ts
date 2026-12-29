@@ -4,7 +4,8 @@
  */
 export type TransportStatus = 'connecting' | 'online' | 'offline';
 
-export type WireType = 'sync1' | 'sync2' | 'update' | 'aw';
+/** `rtc`: how two people in a voice call find each other (only for the page it is addressed to) */
+export type WireType = 'sync1' | 'sync2' | 'update' | 'aw' | 'rtc';
 
 export interface WireMessage {
   /** message type */
@@ -34,7 +35,7 @@ export interface Transport {
   onStatus(listener: (status: TransportStatus) => void): () => void;
 }
 
-const TYPES = new Set<string>(['sync1', 'sync2', 'update', 'aw']);
+const TYPES = new Set<string>(['sync1', 'sync2', 'update', 'aw', 'rtc']);
 
 /** Validates a message received from the network (anything else is ignored). */
 export function parseWireMessage(value: unknown): WireMessage | null {

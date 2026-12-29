@@ -15,6 +15,7 @@
     "preview:e2e": "vite preview --outDir dist-e2e --port 4173 --strictPort"
   },
   "dependencies": {
+    "@capacitor/core": "9.2.1",
     "@fontsource/inter": "5.3.0",
     "@fontsource/jetbrains-mono": "5.3.0",
     "@fontsource/noto-sans-devanagari": "^5.3.0",

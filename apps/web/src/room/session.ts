@@ -774,6 +774,15 @@ export class RoomSession {
     return access.backend.reportRoom(access.room.id, report);
   }
 
+  /** Whether voice calls are on for the site right now (and counts this one). */
+  async callAllowed(): Promise<boolean> {
+    const access = this.managed;
+    if (!access) return true;
+    const res = await access.backend.noteCall(access.room.id);
+    // (a busy or unreachable server is no reason to refuse people who can already talk here)
+    return res.ok || res.reason !== 'closed';
+  }
+
   isHost(): boolean {
     return readSettings(this.doc)?.hostPid === this.deps.pid;
   }

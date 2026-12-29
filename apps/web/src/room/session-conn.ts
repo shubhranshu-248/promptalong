@@ -309,7 +309,9 @@ export class SessionConn {
       this.publishMe();
       this.markSeen();
     } else {
-      this.awareness.setLocalState(null);
+      // (someone in a call here stays in it while they read another session)
+      const voice: unknown = this.awareness.getLocalState()?.voice;
+      this.awareness.setLocalState(voice ? { voice } : null);
     }
     this.refresh();
   }
@@ -323,7 +325,21 @@ export class SessionConn {
     if (!this.visible || this.stopped) return;
     // (setLocalStateField does nothing while the state is null, as it is in the background)
     const state = this.awareness.getLocalState() ?? {};
-    this.awareness.setLocalState({ ...state, user: this.deps.me(), activity: this.activity });
+    this.awareness.setLocalState({
+      ...state,
+      page: this.sync.id,
+      user: this.deps.me(),
+      activity: this.activity,
+    });
+  }
+
+  /** what this page says about itself in the session's voice call (null = not in it) */
+  setVoice(voice: object | null): void {
+    if (this.stopped) return;
+    const { ...next } = this.awareness.getLocalState() ?? {};
+    if (voice) next.voice = voice;
+    else delete next.voice;
+    this.awareness.setLocalState(Object.keys(next).length > 0 ? next : null);
   }
 
   setActivity(activity: Activity): void {

@@ -33,6 +33,7 @@ export { MOCK_MODELS, MockProvider, mockAnswer, mockChunks, type MockOptions } f
 export { ByokProvider, parseChunk, retryWait, type ByokOptions } from './byok';
 export { cleanBaseUrl, isLocalHost, keyIdFor, resolveEndpoint } from './endpoint';
 export { fetchModels, parseModels } from './list-models';
+export { canTranscribe, transcribe } from './transcribe';
 export { type Relay } from './relay';
 export {
   OLLAMA_MAX_CONTEXT,

@@ -19,6 +19,8 @@ import {
   useState,
   type KeyboardEvent,
 } from 'react';
+import { DictateButton } from '../voice/DictateButton';
+import { joinWords } from '../voice/recognizer';
 import { ArrowUpIcon, CloseIcon, PaperclipIcon, ReplyIcon, SmileIcon } from './icons';
 import type { SessionConn } from './session-conn';
 
@@ -280,6 +282,8 @@ export function ChatComposer({
   replyName,
   onCancelReply,
   onSend,
+  inCall,
+  onDictateBusy,
 }: {
   people: ChatPerson[];
   me: string;
@@ -287,6 +291,8 @@ export function ChatComposer({
   replyName: string;
   onCancelReply: () => void;
   onSend: (text: string, mentions: string[]) => boolean;
+  inCall: boolean;
+  onDictateBusy: () => void;
 }) {
   const [text, setText] = useState('');
   const [caret, setCaret] = useState(0);
@@ -425,6 +431,16 @@ export function ChatComposer({
             className="max-h-[200px] min-h-[40px] flex-1 resize-none bg-transparent py-2 text-[15px] leading-relaxed text-text outline-none placeholder:text-text-muted"
             data-testid="chat-input"
           />
+          <DictateButton
+            inCall={inCall}
+            target="your message"
+            onInsert={(said) => {
+              setText((t) => joinWords(t, said));
+              area.current?.focus();
+            }}
+            onBusy={onDictateBusy}
+            className="size-10"
+          />
           <button
             type="button"
             onClick={send}
@@ -460,6 +476,8 @@ export function ChatView({
   readOnly,
   onOpenRoomSession,
   onUseAsContext,
+  inCall,
+  onDictateBusy,
 }: {
   conn: SessionConn;
   messages: ChatMessageView[];
@@ -472,6 +490,8 @@ export function ChatView({
   readOnly: boolean;
   onOpenRoomSession: () => void;
   onUseAsContext: ((message: ChatMessageView) => void) | null;
+  inCall: boolean;
+  onDictateBusy: () => void;
 }) {
   const byPid = useMemo(() => new Map(people.map((p) => [p.pid, p])), [people]);
   const byId = useMemo(() => new Map(messages.map((m) => [m.id, m])), [messages]);
@@ -604,6 +624,8 @@ export function ChatView({
           </p>
         ) : (
           <ChatComposer
+            inCall={inCall}
+            onDictateBusy={onDictateBusy}
             people={people}
             me={me}
             replyTo={replyTo}
