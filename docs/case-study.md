@@ -26,11 +26,11 @@ gap is the product: Google Docs for the prompt, not just for the output.
 
 1. **Shared prompt, shared stream.** One prompt with everyone's cursor in it. One Send. One answer
    that streams in on every screen at the same moment.
-2. **Provenance.** Every word of the prompt keeps its writer, and the conversation is a tree you can
-   branch, fork, compare and merge - git for prompting.
+2. **Provenance.** Every word of the prompt keeps its writer, also after it was sent, and two
+   models' answers to it can be compared side by side.
 3. **Honest context.** Everyone can attach notes and files, and a panel shows the exact bytes the
    model will receive, with a live token budget.
-4. **Any model, no cost.** A scripted demo model, your own key (which never leaves your browser),
+4. **Any model, no cost.** The host's key of any provider (kept in the host's browser) for the whole room,
    a model running in the browser on WebGPU, or Ollama on your laptop.
 
 What we deliberately did **not** build: an own language model or a search engine. PromptAlong is
@@ -98,9 +98,9 @@ the production policy and a change that breaks the app fails CI.
 
 ## Testing
 
-- 245 unit tests and 80 end-to-end tests, run in Chromium, Firefox and WebKit, with two to nine
-  separate browsers per test (people typing at once, network cut and reconnect, the eighth and
-  ninth person, one Send seen by all, key isolation, payload equality, branch and merge, room
+- More than 380 unit tests and 120 end-to-end tests, with several
+  separate browsers per test (people typing at once, network cut and reconnect, a full
+  room, one Send seen by all, key isolation, payload equality, voice calls, room
   rules, accessibility with axe).
 - Measured budgets: first-load JavaScript 104.5 KB gzip (limit 200), keystroke to another screen
   well under the 300 ms budget (p95 70-190 ms), a streamed token on every screen in under 1 s,

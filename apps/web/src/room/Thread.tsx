@@ -464,7 +464,12 @@ export function Thread({
         return (
           <section
             key={turn.id}
-            className="flex flex-col gap-5"
+            // turns far above are not laid out until someone scrolls to them
+            className={cx(
+              'flex flex-col gap-5',
+              i < groups.length - 4 &&
+                '[contain-intrinsic-size:auto_480px] [content-visibility:auto]',
+            )}
             aria-label={`Turn ${String(i + 1)}`}
             data-turn={turn.id}
           >

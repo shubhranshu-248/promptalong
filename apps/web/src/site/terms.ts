@@ -5,7 +5,7 @@ import { safeStorage } from '../room/storage';
  * The terms version people confirm with "I am 18 or older and I agree to the Terms and the
  * Privacy Policy" (ADR-013). A new version asks everyone again.
  */
-export const TERMS_VERSION = '2026-12-03';
+export const TERMS_VERSION = '2026-12-29';
 const KEY = 'promptalong:terms';
 
 export function hasAcceptedTerms(): boolean {

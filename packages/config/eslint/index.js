@@ -16,6 +16,8 @@ export function createConfig({ tsconfigRootDir }) {
         '**/dist-e2e/**',
         '**/dist-ssr/**',
         '**/dist-e2e-ssr/**',
+        'apps/android/www/**',
+        'apps/android/android/**',
         '**/coverage/**',
         '**/node_modules/**',
         'e2e/test-results/**',

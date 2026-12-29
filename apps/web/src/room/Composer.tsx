@@ -1,14 +1,18 @@
 import type { BudgetView } from '@promptalong/core';
 import { modelLabel, type RoomModelChoice } from '@promptalong/providers';
 import { cx } from '@promptalong/ui';
-import { useState, type ReactNode } from 'react';
+import { Suspense, lazy, useState, type ReactNode } from 'react';
 import { AuthorStyles } from './AuthorText';
 import { authorName, type Roster } from './authors';
 import { DictateButton } from '../voice/DictateButton';
 import { ArrowUpIcon, ChevronDownIcon, PaperclipIcon, PhoneIcon, StopIcon } from './icons';
-import { PromptEditor } from './PromptEditor';
 import type { PersonView } from './session';
 import type { SessionConn } from './session-conn';
+
+// the editor is the largest part of a room: it loads when a prompt is on screen (General has none)
+const PromptEditor = lazy(() =>
+  import('./PromptEditor').then((m) => ({ default: m.PromptEditor })),
+);
 
 const compact = new Intl.NumberFormat('en-US', { notation: 'compact', maximumFractionDigits: 1 });
 const full = (n: number) => n.toLocaleString('en-US');
@@ -137,7 +141,15 @@ export function Composer(p: ComposerProps) {
               }
             }}
           >
-            <PromptEditor key={p.session.id} session={p.session} placeholder={p.placeholder} />
+            <Suspense
+              fallback={
+                <div className="pa-editor text-text-muted" role="status">
+                  Loading the shared prompt…
+                </div>
+              }
+            >
+              <PromptEditor key={p.session.id} session={p.session} placeholder={p.placeholder} />
+            </Suspense>
           </div>
         ) : (
           // Starting the editor before the first sync would add a second empty paragraph.

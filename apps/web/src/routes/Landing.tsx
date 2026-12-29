@@ -26,7 +26,7 @@ const FEATURES = [
   {
     slot: 2,
     title: 'Plan first, then prompt',
-    body: 'Every room has General, a plain group chat with replies, reactions and @mentions. No AI there.',
+    body: 'Every room has General, a plain group chat with replies and @mentions, and a voice call for up to 5 people.',
   },
   {
     slot: 3,
@@ -35,8 +35,8 @@ const FEATURES = [
   },
   {
     slot: 5,
-    title: 'Any model, even free ones',
-    body: 'A free model that runs in your browser, your own key (free tiers work), or Ollama on your laptop.',
+    title: 'Any model, one key',
+    body: 'The host adds a key of any AI provider and the whole room uses it. Or use a free model that runs in the browser.',
   },
 ] as const;
 
@@ -211,7 +211,7 @@ export function Landing() {
               </Link>
             </div>
             <p className="mt-4 text-sm text-text-muted">
-              Free, no sign-up, for ages 18+. Your model key never leaves your browser.
+              Free, no sign-up, for ages 18+. Your model key stays in your browser.
             </p>
           </div>
           <RoomPreview />

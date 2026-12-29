@@ -13,12 +13,13 @@ it. Nothing on either side costs money; keep it that way.
 
 ## Settings on Vercel
 
-| Setting               | Value                                                              |
-| --------------------- | ------------------------------------------------------------------ |
-| Root directory        | `apps/web`                                                         |
-| Framework             | Vite                                                               |
-| Environment variables | `VITE_SUPABASE_URL`, `VITE_SUPABASE_ANON_KEY` (public by design)   |
-| Optional              | `VITE_SITE_URL` - public address used in link previews (see below) |
+| Setting               | Value                                                                                                                           |
+| --------------------- | ------------------------------------------------------------------------------------------------------------------------------- |
+| Root directory        | `apps/web`                                                                                                                      |
+| Framework             | Vite                                                                                                                            |
+| Environment variables | `VITE_SUPABASE_URL`, `VITE_SUPABASE_ANON_KEY` (public by design)                                                                |
+| Optional              | `VITE_SITE_URL` - public address used in link previews (see below)                                                              |
+| Optional, secret      | `METERED_DOMAIN`, `METERED_API_KEY`, `DEPLOY_HOOK_URL` ([admin.md](admin.md)), `ANDROID_CERT_SHA256` ([android.md](android.md)) |
 
 `apps/web/vercel.json` holds the SPA rewrite, the cache rule for `/assets/*` and the security
 headers. `vite preview` reads the same file, so the end-to-end tests run under the same policy.
@@ -26,10 +27,10 @@ headers. `vite preview` reads the same file, so the end-to-end tests run under t
 ## Checks after a deploy
 
 ```bash
-curl -sI https://promptalong.vercel.app/demo | grep -iE 'content-security|x-frame|strict-transport'
+curl -sI https://promptalong.vercel.app/about | grep -iE 'content-security|x-frame|strict-transport'
 ```
 
-Then open the site with the browser console open: landing, `/demo` until "Your turn", a new room
+Then open the site with the browser console open: landing, a new room
 with one Send, `/about`. There should be no Content-Security-Policy messages.
 
 ## Moving to an own domain

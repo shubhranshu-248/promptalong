@@ -8,7 +8,7 @@ export interface Person {
 
 /** A new browser context (like a separate laptop) with a display name already saved. */
 /** The terms version the app asks about (apps/web/src/site/terms.ts). */
-export const TERMS_VERSION = '2026-12-03';
+export const TERMS_VERSION = '2026-12-29';
 
 /**
  * A person with their own browser. They have a name and already confirmed "18 or older + the

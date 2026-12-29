@@ -91,8 +91,8 @@ async function legalPages() {
           slug,
           title,
           body: readFileSync(file, 'utf8'),
-          version: 1,
-          updatedAt: '2026-12-03T00:00:00.000Z',
+          version: 2,
+          updatedAt: '2026-12-29T00:00:00.000Z',
         },
       ];
     }),

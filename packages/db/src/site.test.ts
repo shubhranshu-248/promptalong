@@ -25,15 +25,15 @@ describe('legal pages', () => {
     const pages = (await db.admin<{ p: LegalPage[] }>('select public.list_legal_pages() as p'))[0]
       ?.p;
     expect(pages?.map((p) => [p.slug, p.title, p.version])).toEqual([
-      ['acceptable-use', 'Acceptable Use Policy', 1],
-      ['privacy', 'Privacy Policy', 1],
-      ['terms', 'Terms of Service', 1],
+      ['acceptable-use', 'Acceptable Use Policy', 2],
+      ['privacy', 'Privacy Policy', 2],
+      ['terms', 'Terms of Service', 2],
     ]);
     for (const p of pages ?? []) expect(p.body).toBe(legal(p.slug));
-    // the first version is kept
+    // the first version is kept beside it
     expect(
       await db.admin('select slug, version from public.legal_page_versions order by slug'),
-    ).toHaveLength(3);
+    ).toHaveLength(6);
   });
 
   it('nobody can write them from the app', async () => {

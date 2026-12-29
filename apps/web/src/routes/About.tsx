@@ -24,7 +24,11 @@ const HIGHLIGHTS = [
   },
   {
     title: 'Any model',
-    body: 'A free model that runs in your browser, your own API key, or Ollama on your laptop. Long prompts and files are fine: up to 1 MB per context item.',
+    body: 'An API key of any provider, added once by the host for the whole room, a free model that runs in the browser, or Ollama on your laptop. Long prompts and files are fine: up to 1 MB per context item.',
+  },
+  {
+    title: 'Voice',
+    body: 'A call for up to 5 people in every session, never recorded. Speak a prompt instead of typing it. The host can have a call written down, with everyone told.',
   },
   {
     title: 'A chat for the plan',
@@ -99,13 +103,15 @@ export function About() {
         </h2>
         <ul className="mt-2.5 list-disc space-y-1.5 pl-[18px] text-sm">
           <li>
-            A model key you add is kept only in your browser. It never goes to the room, to our
-            server or into an export.
+            A model key you add is kept only in your browser, never in the room or an export. Some
+            providers do not accept calls from web pages: those pass through our forwarder, which
+            stores nothing.
           </li>
           <li>
             Prompts, answers and context live in the room you share. A room closes after 5 days
             without use and is deleted 30 days later.
           </li>
+          <li>Nobody at PromptAlong can open a room: the admin panel shows numbers only.</li>
           <li>No accounts, no ads, no tracking scripts, no third-party fonts.</li>
         </ul>
         <p className="mt-3 text-sm text-text-muted">

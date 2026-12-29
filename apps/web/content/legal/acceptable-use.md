@@ -9,12 +9,13 @@ PromptAlong is a shared space. These rules keep it safe and fair for everyone, a
 - spread malware, phishing links or spam;
 - try to get into rooms you were not invited to, read other people's data, or get around locks, bans, rate limits or other protections;
 - overload the service (automated room creation, flooding messages, very large uploads on purpose);
+- record a voice call, or turn on a transcript, against the will of the people in it;
 - use AI models in a way their providers do not allow, or use someone else's API key without permission;
 - pretend that PromptAlong or its makers endorse you.
 
 ## If something is wrong
 
-Write to us through the [Contact page](/contact) with the room code. Hosts can also remove people from their rooms.
+In the room, open the menu and choose **Report a problem**, also for a harmful AI answer. Or write to us through the [Contact page](/contact) with the room code. We cannot open rooms, so describe what happened. Hosts can also remove people from their rooms.
 
 ## What we may do
 
