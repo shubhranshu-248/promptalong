@@ -1,5 +1,4 @@
 import { Link } from 'react-router';
-import { REPO_URL } from '../site';
 import { MadeWith } from './MadeWith';
 
 const link = 'text-text-muted no-underline hover:text-text';
@@ -23,9 +22,6 @@ export function SiteFooter({ credit = true }: { credit?: boolean }) {
             {l.label}
           </Link>
         ))}
-        <a href={REPO_URL} className={link}>
-          GitHub
-        </a>
       </nav>
     </footer>
   );
