@@ -9,7 +9,7 @@ const CATEGORIES: { value: ReportCategory; label: string }[] = [
   { value: 'illegal', label: 'Something illegal' },
   { value: 'spam', label: 'Spam or a scam' },
   { value: 'privacy', label: 'My private data was shared' },
-  { value: 'other', label: 'Something else' },
+  { value: 'other', label: 'Something else, such as a harmful AI answer' },
 ];
 
 /** Report a room or a person in it to the site's admin. */

@@ -9,6 +9,8 @@
 //   the room's code.
 // * legal/{slug}.json: the legal pages' text for moving between pages inside the app.
 // * sitemap.xml and robots.txt.
+// * app-config.json: the two public settings this build uses, for building the Android app the same
+//   way (both are in the site's own code anyway; see .env.example).
 //
 // The legal pages' text comes from the database (list_legal_pages) when VITE_SUPABASE_URL and
 // VITE_SUPABASE_ANON_KEY are set, otherwise from apps/web/content/legal (the same text the
@@ -303,3 +305,13 @@ if (existsSync(join(outDir, '.vite')) && statSync(join(outDir, '.vite')).isDirec
   // the manifest is for this script only
 }
 console.log('prerender: done');
+
+if (process.env.VITE_SUPABASE_URL && process.env.VITE_SUPABASE_ANON_KEY) {
+  writeFileSync(
+    join(outDir, 'app-config.json'),
+    JSON.stringify({
+      VITE_SUPABASE_URL: process.env.VITE_SUPABASE_URL.trim(),
+      VITE_SUPABASE_ANON_KEY: process.env.VITE_SUPABASE_ANON_KEY.trim(),
+    }),
+  );
+}

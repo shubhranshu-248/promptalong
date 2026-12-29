@@ -3,6 +3,7 @@ import { StrictMode } from 'react';
 import { createRoot, hydrateRoot } from 'react-dom/client';
 import { createBrowserRouter, matchRoutes, type HydrationState } from 'react-router';
 import { RouterProvider } from 'react-router/dom';
+import { isNativeApp } from './native';
 import { routes } from './router';
 import { watchErrors } from './site/errors';
 import { applyThemePreference } from './theme';
@@ -43,6 +44,20 @@ function pageData(): PageData | null {
   }
 }
 
+const start = (hydrationData?: HydrationState) => {
+  const router = createBrowserRouter(routes, hydrationData ? { hydrationData } : {});
+  if (isNativeApp()) {
+    void import('./native-app').then(({ startNativeApp }) => {
+      startNativeApp(router);
+    });
+  }
+  return (
+    <StrictMode>
+      <RouterProvider router={router} />
+    </StrictMode>
+  );
+};
+
 const data = root.hasChildNodes() ? pageData() : null;
 if (data) {
   globalThis.__PA_CONFIG__ = data.config;
@@ -54,17 +69,8 @@ if (data) {
       Object.assign(route, { ...loaded, lazy: undefined });
     }),
   );
-  hydrateRoot(
-    root,
-    <StrictMode>
-      <RouterProvider router={createBrowserRouter(routes, { hydrationData: data.hydration })} />
-    </StrictMode>,
-  );
+  hydrateRoot(root, start(data.hydration));
 } else {
   root.replaceChildren();
-  createRoot(root).render(
-    <StrictMode>
-      <RouterProvider router={createBrowserRouter(routes)} />
-    </StrictMode>,
-  );
+  createRoot(root).render(start());
 }

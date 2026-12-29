@@ -1,5 +1,5 @@
 import * as Dialog from '@radix-ui/react-dialog';
-import { siteOrigin } from '../native';
+import { isNativeApp, siteOrigin } from '../native';
 import { QrCode } from './QrCode';
 import { formatRoomCode } from '@promptalong/core';
 import { Button, cx } from '@promptalong/ui';
@@ -142,6 +142,18 @@ export function ShareDialog({
             {copied === 'link' ? 'Copied' : 'Copy link'}
           </Button>
         </div>
+        {isNativeApp() ? (
+          <Button
+            className="mt-3 w-full"
+            onClick={() => {
+              void import('../native-share').then(({ shareLink }) =>
+                shareLink('Join my PromptAlong room', link),
+              );
+            }}
+          >
+            Send the link with another app
+          </Button>
+        ) : null}
         <p className="mt-5 mb-1.5 text-sm font-semibold">Or share the code</p>
         <p
           className="rounded-md bg-surface-2 p-[18px] text-center font-mono text-[28px] leading-none font-semibold tracking-[.12em]"

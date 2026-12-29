@@ -198,6 +198,7 @@ export function Sidebar({
   return (
     <aside
       aria-label="Room"
+      data-drawer={open ? 'open' : undefined}
       className={cx(
         'z-[45] flex w-[272px] flex-none flex-col border-r border-border bg-surface',
         'max-lg:fixed max-lg:inset-y-0 max-lg:left-0 max-lg:shadow-lg max-lg:transition-transform max-lg:duration-200',

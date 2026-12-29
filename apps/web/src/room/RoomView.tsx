@@ -1222,6 +1222,7 @@ function RoomWorkspace({
 
           <aside
             aria-label="Context"
+            data-drawer={ctxOpen ? 'open' : undefined}
             className={cx(
               'z-[45] min-h-0 w-[400px] flex-none flex-col border-l border-border bg-surface',
               'max-xl:fixed max-xl:inset-y-0 max-xl:right-0 max-xl:shadow-lg max-md:w-full',

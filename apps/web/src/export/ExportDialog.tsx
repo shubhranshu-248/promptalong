@@ -7,6 +7,7 @@ import {
 } from '@promptalong/core';
 import { Button, cx } from '@promptalong/ui';
 import { useId, useState } from 'react';
+import { isNativeApp } from '../native';
 import { PrintView } from './PrintView';
 import { DialogShell } from '../room/dialogs';
 import type { RoomSession, RoomSnapshot } from '../room/session';
@@ -20,6 +21,10 @@ const NO_PDF_FONT = /[\p{Extended_Pictographic}\u3040-\u30ff\u3400-\u9fff\uac00-
 const DEVANAGARI = /[\u0900-\u097f]/u;
 
 function save(data: string | Uint8Array, name: string, type: string): void {
+  if (isNativeApp()) {
+    void import('../native-share').then(({ shareFile }) => shareFile(data, name));
+    return;
+  }
   // (a copy: Blob wants bytes on a plain ArrayBuffer)
   const part = typeof data === 'string' ? data : new Uint8Array(data);
   const url = URL.createObjectURL(new Blob([part], { type }));
@@ -203,9 +208,11 @@ export default function ExportDialog({
             >
               {copied ? 'Copied' : 'Copy'}
             </Button>
-            <Button onClick={print} data-testid="export-print">
-              Print view
-            </Button>
+            {isNativeApp() ? null : (
+              <Button onClick={print} data-testid="export-print">
+                Print view
+              </Button>
+            )}
             <Button
               variant="primary"
               disabled={busy}
@@ -335,7 +342,10 @@ export default function ExportDialog({
         {missing ? (
           <p className="mt-2 text-xs text-warning-text" data-testid="export-missing">
             Some characters (emoji, Chinese, Japanese or Korean) are not in the PDF fonts and show
-            as &quot;?&quot;. Print view keeps them: choose Save as PDF there.
+            as &quot;?&quot;.{' '}
+            {isNativeApp()
+              ? 'Markdown keeps them.'
+              : 'Print view keeps them: choose Save as PDF there.'}
           </p>
         ) : null}
         {problem ? (

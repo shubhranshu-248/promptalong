@@ -42,6 +42,7 @@ export const micIsExclusive = (): boolean =>
   isNativeApp() || onAndroid() || /iPhone|iPad/u.test(navigator.userAgent);
 
 const PROBLEMS: Record<string, string> = {
+  unavailable: 'This phone has no speech to text service.',
   'not-allowed': 'The microphone is blocked. Allow it for this site in your browser’s settings.',
   'service-not-allowed': 'This browser does not allow speech to text here.',
   'audio-capture': 'No microphone was found.',
@@ -112,62 +113,55 @@ class BrowserRecognizer implements Recognizer {
   }
 }
 
+/** apps/android/.../SpeechPlugin.java */
 interface NativeSpeech {
-  requestPermissions(): Promise<{ speechRecognition: string }>;
-  start(o: object): Promise<{ matches?: string[] }>;
+  start(o: { lang: string }): Promise<void>;
   stop(): Promise<void>;
   addListener(
-    event: string,
-    listener: (data: { matches?: string[]; status?: string }) => void,
+    event: 'text' | 'end',
+    listener: (data: { done?: string; open?: string; problem?: string }) => void,
   ): Promise<{ remove(): Promise<void> }>;
 }
 
 class NativeRecognizer implements Recognizer {
-  private wanted = false;
   private plugin: NativeSpeech | null = null;
+  private stopped = false;
 
   start({ lang, onText, onEnd }: Parameters<Recognizer['start']>[0]): void {
-    this.wanted = true;
     void (async () => {
       const { registerPlugin } = await import('@capacitor/core');
-      const speech = registerPlugin<NativeSpeech>('SpeechRecognition');
-      this.plugin = speech;
-      const allowed = await speech.requestPermissions();
-      if (allowed.speechRecognition !== 'granted') {
-        onEnd('The microphone is blocked. Allow it for PromptAlong in your phone’s settings.');
-        return;
-      }
-      let before = '';
-      let heard = '';
-      const partial = await speech.addListener('partialResults', (d) => {
-        heard = d.matches?.[0] ?? heard;
-        onText(before, heard);
+      // (inside an object: a plugin answers to every name, "then" too, so it must not be awaited)
+      const speech = { plugin: registerPlugin<NativeSpeech>('Speech') }.plugin;
+      const text = await speech.addListener('text', (d) => {
+        onText(d.done ?? '', d.open ?? '');
       });
+      const end = await speech.addListener('end', (d) => {
+        finish(d.problem ?? '');
+      });
+      const finish = (problem: string) => {
+        void text.remove();
+        void end.remove();
+        onEnd(
+          problem === ''
+            ? null
+            : problem === 'not-allowed'
+              ? 'The microphone is blocked. Allow it for PromptAlong in your phone’s settings.'
+              : (PROBLEMS[problem] ?? 'Speech to text stopped. Try again.'),
+        );
+      };
       try {
-        while (this.wanted) {
-          heard = '';
-          const listening = new Promise<void>((resolve) => {
-            void speech.addListener('listeningState', (d) => {
-              if (d.status === 'stopped') resolve();
-            });
-          });
-          await speech.start({ language: lang, partialResults: true, popup: false, maxResults: 1 });
-          await listening;
-          before = joinWords(before, heard);
-          onText(before, '');
-        }
-        onEnd(null);
-      } catch {
-        onEnd(before ? null : 'Speech to text stopped. Try again.');
-      } finally {
-        void partial.remove();
+        await speech.start({ lang });
+        this.plugin = speech;
+        if (this.stopped) await speech.stop();
+      } catch (e) {
+        finish(e instanceof Error ? e.message : 'other');
       }
     })();
   }
 
   stop(): void {
-    this.wanted = false;
-    void this.plugin?.stop().catch(() => undefined);
+    this.stopped = true;
+    void this.plugin?.stop();
   }
 }
 
