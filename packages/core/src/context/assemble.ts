@@ -1,5 +1,6 @@
 import type * as Y from 'yjs';
 import { FIT_CHARS_PER_TOKEN, fitHistory } from '../history/fit';
+import { afterMemory, memoryBlock, readMemory } from '../history/memory';
 import { historyEntries } from '../history/history';
 import { messageOverhead, promptBudget } from './budget';
 import { fragmentWithSpans, trimWithSpans, type Span } from '../provenance/spans';
@@ -15,7 +16,8 @@ import {
  * The one place a request is put together (ADR-005, "Honest context"). The context panel and Send
  * both call this, so what the panel shows is what is sent:
  *   1. one leading system message: the room line (if any), then every included context item in
- *      creation order, each as "[context: {title} · {owner}]\n{text}", separated by a blank line
+ *      creation order, each as "[context: {title} · {owner}]\n{text}", separated by a blank line;
+ *      last, in a conversation too long to send whole, the notes on its older turns
  *   2. the conversation so far (prompt + answer of every finished turn)
  *   3. the prompt
  * Nothing else is added. With no room line and no included item there is no system message.
@@ -25,7 +27,7 @@ export interface AssembledMessage {
   content: string;
 }
 
-export type SegmentKind = 'system' | 'context' | 'history' | 'prompt';
+export type SegmentKind = 'system' | 'context' | 'memory' | 'history' | 'prompt';
 
 /** One source's share of the request, for the readable view and the per-source token counts. */
 export interface Segment {
@@ -57,6 +59,8 @@ export interface AssembleInput {
   ownerName: (uid: string) => string;
   history: readonly { turnId: string; prompt: string; answer: string }[];
   prompt: string;
+  /** notes that stand for the turns before `history` */
+  memory?: string;
 }
 
 export interface AssembledItem {
@@ -123,6 +127,10 @@ export function assemble(input: AssembleInput): Assembled {
       block,
       text: item.text,
     });
+  }
+  if (input.memory) {
+    parts.push(input.memory);
+    segments.push({ kind: 'memory', role: 'system', text: input.memory, message: 0 });
   }
   if (parts.length > 0) messages.push({ role: 'system', content: parts.join(CONTEXT_SEPARATOR) });
 
@@ -231,12 +239,33 @@ export function assembleRoom(
   };
   if (options.contextWindow === undefined) return assemble(input);
   // everything but the history, then the room left for it
-  const bare = assemble({ ...input, history: [] });
-  const fixed = bare.messages.reduce((n, m) => n + m.content.length, 0);
-  const messages = bare.messages.length + input.history.length * 2;
-  const space =
-    (promptBudget(options.contextWindow) - messageOverhead(messages)) * FIT_CHARS_PER_TOKEN - fixed;
+  const space = historySpace(input, options.contextWindow);
+  const chars = input.history.reduce((n, e) => n + e.prompt.length + e.answer.length, 0);
+  // too long to send whole: the notes stand for the turns they cover, the rest goes word for word
+  const memory = chars > space ? readMemory(doc) : null;
+  const open = memory ? afterMemory(input.history, memory) : null;
+  if (memory && open) {
+    const block = memoryBlock(memory);
+    const fit = fitHistory(open, Math.max(0, space - block.length));
+    const out = assemble({ ...input, memory: block, history: fit.entries });
+    return { ...out, fitted: { shortened: fit.shortened, left: fit.left } };
+  }
   const fit = fitHistory(input.history, Math.max(0, space));
   const out = assemble({ ...input, history: fit.entries });
   return { ...out, fitted: { shortened: fit.shortened, left: fit.left } };
+}
+
+/** Characters left for the conversation once the context and the prompt have their place. */
+function historySpace(input: AssembleInput, contextWindow: number): number {
+  const bare = assemble({ ...input, history: [] });
+  const fixed = bare.messages.reduce((n, m) => n + m.content.length, 0);
+  const messages = bare.messages.length + input.history.length * 2;
+  return (promptBudget(contextWindow) - messageOverhead(messages)) * FIT_CHARS_PER_TOKEN - fixed;
+}
+
+/** The same space for a session's next request, whatever its prompt (used to write the notes). */
+export function sessionHistorySpace(doc: Y.Doc, room: Y.Doc | null, contextWindow: number): number {
+  const { messages } = assembleRoom(doc, { room, prompt: '' });
+  const system = messages[0]?.role === 'system' ? messages[0].content.length : 0;
+  return Math.max(0, promptBudget(contextWindow) * FIT_CHARS_PER_TOKEN - system);
 }

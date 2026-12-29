@@ -1,6 +1,7 @@
 export {
   LOCK_FIELD,
   TURNS_FIELD,
+  TurnCache,
   addTurn,
   answerText,
   listTurns,
@@ -23,3 +24,15 @@ export {
   type SendResult,
   type StreamChunkLike,
 } from './coordinator';
+export {
+  ASK_MAX_AGE_MS,
+  asksMap,
+  dropAsk,
+  openAsks,
+  readAsk,
+  refuseAsk,
+  writeAsk,
+  type Ask,
+  type AskKind,
+  type AskRefusal,
+} from './asks';

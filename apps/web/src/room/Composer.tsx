@@ -40,7 +40,7 @@ function ToolButton({
     <button
       type="button"
       className={cx(
-        'inline-flex h-9 items-center gap-1.5 rounded-pill px-3 text-[13px] font-medium text-text-muted transition-colors hover:bg-surface-2 hover:text-text disabled:opacity-50',
+        'inline-flex h-9 items-center gap-1.5 rounded-pill px-3 text-[13px] font-medium text-text-muted transition-colors hover:bg-surface-2 hover:text-text disabled:hover:bg-transparent disabled:hover:text-text-muted',
         className,
       )}
       {...rest}
@@ -78,7 +78,8 @@ export interface ComposerProps {
   onSend: () => void;
   onStop: (turnId: string) => void;
   onContext: () => void;
-  onModel: () => void;
+  /** null = only the host picks the model */
+  onModel: (() => void) | null;
 }
 
 export function Composer(p: ComposerProps) {
@@ -152,14 +153,16 @@ export function Composer(p: ComposerProps) {
             ) : null}
           </ToolButton>
           <ToolButton
-            onClick={p.onModel}
-            aria-label={`Model: ${modelLabel(p.model)}. Change model`}
+            onClick={p.onModel ?? undefined}
+            disabled={p.onModel === null}
+            title={p.onModel === null ? 'The host picks the model' : undefined}
+            aria-label={`Model: ${modelLabel(p.model)}${p.onModel ? '. Change model' : ''}`}
             data-testid="model-button"
             className="min-w-0"
           >
             <span className="truncate max-md:hidden">{modelLabel(p.model)}</span>
             <span className="truncate md:hidden">{modelLabel(p.model, true)}</span>
-            <ChevronDownIcon />
+            {p.onModel ? <ChevronDownIcon /> : null}
           </ToolButton>
           <span className="flex-1" />
           <span

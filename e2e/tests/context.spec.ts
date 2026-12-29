@@ -110,6 +110,15 @@ test.describe('context panel', () => {
       for (const p of people) {
         // the provider answers with a tiny stream; the request never leaves this machine
         await p.context.route('https://openrouter.ai/**', async (route) => {
+          if (route.request().method() === 'GET') {
+            // the list of models the key can use
+            await route.fulfill({
+              status: 200,
+              headers: { 'Access-Control-Allow-Origin': '*' },
+              json: { data: [] },
+            });
+            return;
+          }
           posted.push(route.request().postData() ?? '');
           await route.fulfill({
             status: 200,
@@ -145,7 +154,8 @@ test.describe('context panel', () => {
 
       await aarav.page.getByTestId('model-button').click();
       const dialog = aarav.page.getByRole('dialog', { name: 'Model for this session' });
-      await dialog.getByText('Your own key', { exact: true }).click();
+      await dialog.getByText('Your API key', { exact: true }).click();
+      await dialog.getByLabel('Provider', { exact: true }).selectOption('openrouter');
       await dialog.getByTestId('key-input').fill('sk-test-PA-context-1');
       await dialog.getByRole('button', { name: 'Use for this session' }).click();
       await expect(dialog).toBeHidden();

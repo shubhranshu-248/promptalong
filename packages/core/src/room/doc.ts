@@ -182,10 +182,29 @@ export function readRoomModel(doc: Y.Doc): unknown {
 /** Sets the room's model: kind, model, endpoint and who picked it. Never a key. */
 export function setRoomModel(
   doc: Y.Doc,
-  choice: { kind: string; model: string; endpoint?: string; setBy?: string },
+  choice: {
+    kind: string;
+    model: string;
+    endpoint?: string;
+    setBy?: string;
+    name?: string;
+    window?: number;
+    maxOutput?: number;
+    baseUrl?: string;
+    protocol?: string;
+    quick?: boolean;
+  },
 ): void {
-  const clean: Record<string, string> = { kind: choice.kind, model: choice.model };
-  if (choice.endpoint) clean.endpoint = choice.endpoint;
-  if (choice.setBy) clean.setBy = choice.setBy;
+  const clean: Record<string, string | number | boolean> = {
+    kind: choice.kind,
+    model: choice.model,
+  };
+  for (const field of ['endpoint', 'setBy', 'name', 'baseUrl', 'protocol'] as const) {
+    const value = choice[field];
+    if (value) clean[field] = value;
+  }
+  if (choice.window) clean.window = choice.window;
+  if (choice.maxOutput) clean.maxOutput = choice.maxOutput;
+  if (choice.quick === false) clean.quick = false;
   settingsMap(doc).set('model', clean);
 }

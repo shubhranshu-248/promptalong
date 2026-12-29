@@ -1,4 +1,3 @@
-import { ENDPOINTS } from '@promptalong/providers';
 import { useSyncExternalStore } from 'react';
 import { keyStore } from './key-store';
 
@@ -17,9 +16,7 @@ interface KeyStoreView {
 
 let cachedView: { sig: string; view: KeyStoreView } | null = null;
 function keyView(): KeyStoreView {
-  const sig = ENDPOINTS.map(
-    (e) => `${e.id}:${String(keyStore.has(e.id))}:${String(keyStore.isRemembered(e.id))}`,
-  ).join('|');
+  const sig = keyStore.signature();
   if (cachedView?.sig !== sig) {
     cachedView = {
       sig,

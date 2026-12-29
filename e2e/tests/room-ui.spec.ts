@@ -130,6 +130,11 @@ test.describe('room interface', () => {
       await meera.page.keyboard.type(' for judges');
       await meera.page.getByTestId('send-button').click();
       await expect(aarav.page.getByTestId('turn-answer')).toHaveCount(2);
+      await expect(aarav.page.getByTestId('turn-answer').last()).toHaveAttribute(
+        'data-status',
+        'done',
+        { timeout: 15_000 },
+      );
 
       // Compare: the same prompt to a second model; both answers under one prompt
       await aarav.page.getByTestId('compare-answer').last().click();

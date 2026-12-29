@@ -1,4 +1,5 @@
 import type * as Y from 'yjs';
+import { timers } from '../timers';
 import { tipOf } from '../history/history';
 import { assembleRoom, draftPrompt } from '../context/assemble';
 import type { Span } from '../provenance/spans';
@@ -19,10 +20,10 @@ import {
  * - Send lock: a `lock` entry {pid, session, turnId, beat} written by the sender, with a heartbeat
  *   every 2 s. Everyone else treats it as gone after 10 s without a heartbeat change (measured on
  *   their own clock, so clock skew does not matter) and marks the turn interrupted.
- * - Claim window: when others are online the sender waits ~300 ms after writing the lock and only
- *   calls the model if the lock is still theirs, so two Sends at the same instant never both call a
- *   model (Yjs resolves concurrent writes to the same key the same way on every device).
- * - The answer streams into the turn's Y.Text in 150 ms batches: everyone renders the same text,
+ * - Claim window: only when another page could call the model at the same instant (the host with two
+ *   tabs open), the sender waits a moment after writing the lock and only calls the model if the
+ *   lock is still theirs (Yjs resolves concurrent writes to the same key the same way everywhere).
+ * - The answer streams into the turn's Y.Text in small batches: everyone renders the same text,
  *   and late joiners or reloads get the answer so far through normal sync.
  * - Stop: anyone writes `stopRequestedBy` on the turn; the sender's browser aborts the model call.
  */
@@ -38,6 +39,8 @@ export interface StreamChunkLike {
   text: string;
   done?: boolean;
   usage?: { input: number; output: number };
+  /** the answer reached the model's length limit */
+  cut?: boolean;
 }
 
 export interface SendRequest {
@@ -58,6 +61,15 @@ export interface SendRequest {
   clearPrompt: boolean;
   /** turns a thrown error into something safe to show to everyone */
   describeError: (error: unknown) => TurnError;
+  /** the person who pressed Send, when this page answers for them (the host's page does) */
+  onBehalf?: { pid: string; name: string };
+  /** the id the turn gets (an ask knows its turn by it) */
+  turnId?: string;
+  /**
+   * The provider refused the request as too long: the window to build it again for (null = show the
+   * error). Called only while nothing has been answered yet.
+   */
+  refit?: (error: unknown) => number | null;
 }
 
 export type SendResult =
@@ -70,7 +82,7 @@ export interface CoordinatorOptions {
   pid: string;
   session: string;
   name: () => string;
-  /** people online besides me */
+  /** other pages that could call the model at the same moment */
   peers: () => number;
   /** true while synced with the room (staleness is only judged when online) */
   online: () => boolean;
@@ -102,7 +114,7 @@ export function readLock(doc: Y.Doc): LockHolder | null {
 
 const wait = (ms: number) =>
   new Promise<void>((r) => {
-    setTimeout(r, ms);
+    timers.timeout(r, ms);
   });
 
 export class StreamCoordinator {
@@ -110,8 +122,8 @@ export class StreamCoordinator {
   private readonly o: Required<CoordinatorOptions>;
   private active: { turnId: string; ctrl: AbortController; reason: 'stop' | 'left' | null } | null =
     null;
-  private beatTimer: ReturnType<typeof setInterval> | null = null;
-  private checkTimer: ReturnType<typeof setInterval> | null = null;
+  private beatTimer: (() => void) | null = null;
+  private checkTimer: (() => void) | null = null;
   private lastBeat: { key: string; seenAt: number } | null = null;
   private destroyed = false;
 
@@ -119,10 +131,10 @@ export class StreamCoordinator {
     this.doc = doc;
     this.o = {
       now: Date.now,
-      claimMs: 300,
+      claimMs: 150,
       beatMs: 2000,
       staleMs: 10_000,
-      flushMs: 150,
+      flushMs: 100,
       checkMs: 1000,
       newId: () => crypto.randomUUID(),
       room: () => null,
@@ -130,7 +142,7 @@ export class StreamCoordinator {
     };
     lockMap(doc).observe(this.onLock);
     this.onLock();
-    this.checkTimer = setInterval(() => {
+    this.checkTimer = timers.interval(() => {
       this.checkStale();
     }, this.o.checkMs);
   }
@@ -154,11 +166,12 @@ export class StreamCoordinator {
     const held = readLock(this.doc);
     if (held && held.session !== this.o.session) return { ok: false, reason: 'busy', holder: held };
 
-    const turnId = this.o.newId();
+    const turnId = req.turnId ?? this.o.newId();
+    const sender = req.onBehalf ?? { pid: this.o.pid, name: this.o.name() };
     const claim: LockHolder = {
-      pid: this.o.pid,
+      pid: sender.pid,
       session: this.o.session,
-      name: this.o.name(),
+      name: sender.name,
       turnId: null,
       beat: 0,
     };
@@ -181,12 +194,15 @@ export class StreamCoordinator {
     const fromDraft = req.clearPrompt ? draftPrompt(this.doc) : null;
     const sent = fromDraft?.text ? fromDraft : { text: req.promptText, spans: req.spans ?? [] };
     // The same function the context panel shows: room line, included context, history, prompt.
-    const assembled = assembleRoom(this.doc, {
-      prompt: sent.text,
-      room: this.o.room(),
-      ...(req.contextWindow !== undefined ? { contextWindow: req.contextWindow } : {}),
-      ...(req.compareOf ? { historyBefore: req.compareOf } : {}),
-    });
+    const parent = tipOf(this.doc);
+    const build = (contextWindow: number | undefined) =>
+      assembleRoom(this.doc, {
+        prompt: sent.text,
+        room: this.o.room(),
+        ...(contextWindow !== undefined ? { contextWindow } : {}),
+        ...(req.compareOf ? { historyBefore: req.compareOf } : {}),
+      });
+    const assembled = build(req.contextWindow);
     const body = req.buildBody(assembled.messages);
     const context: TurnContextRecord[] = assembled.items.map((item) => {
       const counted = req.tokens?.(item.block) ?? null;
@@ -208,10 +224,10 @@ export class StreamCoordinator {
       answer = addTurn(this.doc, {
         id: turnId,
         branchId: MAIN_BRANCH,
-        parentId: tipOf(this.doc),
+        parentId: parent,
         createdAt: started,
-        sentBy: this.o.pid,
-        senderName: this.o.name(),
+        sentBy: sender.pid,
+        senderName: sender.name,
         promptText: sent.text,
         spans: sent.spans,
         provider: req.provider,
@@ -223,24 +239,8 @@ export class StreamCoordinator {
       lockMap(this.doc).set('current', { ...claim, turnId, beat: 1 });
       if (req.clearPrompt) clearPrompt(this.doc);
     });
-    const [requestHash, ...hashes] = await Promise.all([
-      sha256Hex(body),
-      ...assembled.items.map((item) => sha256Hex(item.text)),
-    ]);
-    if (this.isDestroyed()) {
-      this.active = null;
-      return { ok: false, reason: 'lost' };
-    }
-    this.doc.transact(() => {
-      const added = turnsMap(this.doc).get(turnId);
-      added?.set('requestHash', requestHash);
-      if (context.length > 0) {
-        added?.set(
-          'context',
-          context.map((c, i) => ({ ...c, hash: hashes[i] ?? '' })),
-        );
-      }
-    });
+    // The model is called at once; the hashes for the record are worked out next to it.
+    void this.record(turnId, body, context, assembled.items);
     this.beat();
     const turn = turnsMap(this.doc).get(turnId);
     const onTurn = () => {
@@ -255,7 +255,8 @@ export class StreamCoordinator {
     turn?.observe(onTurn);
 
     // Stream in the background; the caller gets the turn id at once.
-    void this.run(turnId, answer, body, req, ctrl, started).finally(() => {
+    const rebuild = (window: number) => req.buildBody(build(window).messages);
+    void this.run(turnId, answer, body, rebuild, req, ctrl, started).finally(() => {
       turn?.unobserve(onTurn);
     });
     return { ok: true, turnId };
@@ -281,45 +282,109 @@ export class StreamCoordinator {
     }
     this.destroyed = true;
     lockMap(this.doc).unobserve(this.onLock);
-    if (this.beatTimer) clearInterval(this.beatTimer);
-    if (this.checkTimer) clearInterval(this.checkTimer);
+    this.beatTimer?.();
+    this.checkTimer?.();
+  }
+
+  /** Hashes of what was sent, for the turn's record (ADR-005). */
+  private async record(
+    turnId: string,
+    body: string,
+    context?: TurnContextRecord[],
+    items: { text: string }[] = [],
+  ): Promise<void> {
+    const [requestHash, ...hashes] = await Promise.all([
+      sha256Hex(body),
+      ...items.map((item) => sha256Hex(item.text)),
+    ]);
+    if (this.isDestroyed()) return;
+    this.doc.transact(() => {
+      const added = turnsMap(this.doc).get(turnId);
+      added?.set('requestHash', requestHash);
+      if (context && context.length > 0) {
+        added?.set(
+          'context',
+          context.map((c, i) => ({ ...c, hash: hashes[i] ?? '' })),
+        );
+      }
+    });
   }
 
   private async run(
     turnId: string,
     answer: Y.Text,
     body: string,
+    rebuild: (contextWindow: number) => string,
     req: SendRequest,
     ctrl: AbortController,
     started: number,
   ): Promise<void> {
     let buffer = '';
     let usage: StreamChunkLike['usage'];
+    let cut = false;
+    let firstAt: number | null = null;
+    let flushedAt = Number.NEGATIVE_INFINITY;
+    let cancelFlush: (() => void) | null = null;
     const flush = () => {
+      cancelFlush?.();
+      cancelFlush = null;
       if (buffer.length === 0 || this.destroyed) return;
       answer.insert(answer.length, buffer);
       buffer = '';
+      flushedAt = Date.now();
     };
-    const flushTimer = setInterval(flush, this.o.flushMs);
+    // the first words show at once, the next ones quickly, a long answer in steadier steps
+    const onText = () => {
+      const now = Date.now();
+      const pace = now - (firstAt ?? now) < 1500 ? this.o.flushMs / 2 : this.o.flushMs;
+      const due = flushedAt + pace - now;
+      if (due <= 0) flush();
+      else cancelFlush ??= timers.timeout(flush, due);
+    };
     try {
-      for await (const chunk of req.stream(body, ctrl.signal)) {
-        if (ctrl.signal.aborted) break;
-        buffer += chunk.text;
-        if (chunk.usage) usage = chunk.usage;
-        if (chunk.done) break;
+      for (let attempt = 1; ; attempt++) {
+        try {
+          for await (const chunk of req.stream(body, ctrl.signal)) {
+            if (ctrl.signal.aborted) break;
+            if (chunk.text) {
+              if (firstAt === null) {
+                firstAt = Date.now();
+                turnsMap(this.doc)
+                  .get(turnId)
+                  ?.set('firstMs', Math.max(0, this.o.now() - started));
+              }
+              buffer += chunk.text;
+              onText();
+            }
+            if (chunk.usage) usage = chunk.usage;
+            if (chunk.cut) cut = true;
+            if (chunk.done) break;
+          }
+          break;
+        } catch (error) {
+          const window =
+            firstAt === null && !ctrl.signal.aborted && !this.destroyed && attempt < 3
+              ? (req.refit?.(error) ?? null)
+              : null;
+          if (window === null) throw error;
+          body = rebuild(window);
+          void this.record(turnId, body);
+        }
       }
-      clearInterval(flushTimer);
       if (ctrl.signal.aborted) throw new DOMException('Aborted', 'AbortError');
       flush();
       this.finish(turnId, {
         status: 'done',
         durationMs: this.o.now() - started,
         ...(usage ? { usage } : {}),
+        ...(cut ? { cut } : {}),
       });
     } catch (error) {
-      clearInterval(flushTimer);
       const reason = this.active?.reason;
-      if (reason === 'left' || this.destroyed) return; // destroy() already recorded it
+      if (reason === 'left' || this.destroyed) {
+        (cancelFlush as (() => void) | null)?.();
+        return;
+      } // destroy() already recorded it
       flush();
       const turn = turnsMap(this.doc).get(turnId);
       if (ctrl.signal.aborted || reason === 'stop') {
@@ -347,7 +412,7 @@ export class StreamCoordinator {
   private finish(turnId: string, fields: Record<string, unknown>): void {
     if (this.active?.turnId === turnId) this.active = null;
     if (this.beatTimer) {
-      clearInterval(this.beatTimer);
+      this.beatTimer();
       this.beatTimer = null;
     }
     this.doc.transact(() => {
@@ -361,8 +426,8 @@ export class StreamCoordinator {
   }
 
   private beat(): void {
-    if (this.beatTimer) clearInterval(this.beatTimer);
-    this.beatTimer = setInterval(() => {
+    this.beatTimer?.();
+    this.beatTimer = timers.interval(() => {
       const lock = readLock(this.doc);
       if (!this.active || lock?.session !== this.o.session) return;
       lockMap(this.doc).set('current', { ...lock, beat: lock.beat + 1 });

@@ -18,6 +18,7 @@ import {
   readRoomModel,
   readSettings,
   readSystemLine,
+  timers,
   removedPeople,
   unpackState,
   upsertPerson,
@@ -31,11 +32,13 @@ import {
   type SyncState,
   type Transport,
 } from '@promptalong/core';
-import { readModelChoice, type RoomModelChoice } from '@promptalong/providers';
+import { readModelChoice, type Provider, type RoomModelChoice } from '@promptalong/providers';
 import { presenceHex } from '@promptalong/ui';
 import { Awareness, removeAwarenessStates } from 'y-protocols/awareness';
 import * as Y from 'yjs';
 import { LocalOnlyTransport } from '../realtime/local-transport';
+import { HostDesk, type AskOutcome } from './host-desk';
+import { sendPrompt, type Retry } from './send';
 import type {
   ActionResult,
   RoomBackend,
@@ -179,6 +182,8 @@ export interface RoomSessionDeps {
    * server; in tests, scripted pages may say no).
    */
   prepare?: boolean;
+  /** the model to call instead of the session's (tests) */
+  provider?: Provider;
   /** where to remember the open session between visits (sessionStorage in the app) */
   remember?: { get(key: string): string | null; set(key: string, value: string): void };
 }
@@ -198,10 +203,11 @@ export class RoomSession {
   private snapshot: RoomSnapshot;
   private readonly listeners = new Set<() => void>();
   private readonly conns = new Map<string, SessionConn>();
+  private readonly desks = new Map<string, HostDesk>();
   private infos: SessionInfo[] = [];
   private started = false;
   private stopped = false;
-  private heartbeat: ReturnType<typeof setInterval> | null = null;
+  private heartbeat: (() => void) | null = null;
   private saveQuiet: ReturnType<typeof setTimeout> | null = null;
   private saveLatest: ReturnType<typeof setTimeout> | null = null;
   private unsaved = 0;
@@ -216,7 +222,7 @@ export class RoomSession {
   /** sessions this page created: their prompt is prepared here */
   private readonly madeHere = new Set<string>();
   private beats = 0;
-  private hostAway: ReturnType<typeof setTimeout> | null = null;
+  private hostAway: (() => void) | null = null;
 
   constructor(deps: RoomSessionDeps) {
     this.deps = deps;
@@ -338,7 +344,7 @@ export class RoomSession {
     this.doc.on('update', this.onDocUpdate);
     void this.beat();
     // every half beat for the host, every beat for everyone else
-    this.heartbeat = setInterval(
+    this.heartbeat = timers.interval(
       () => {
         this.beats += 1;
         if (this.beats % 2 === 0 || this.isHost()) void this.beat();
@@ -368,11 +374,13 @@ export class RoomSession {
     this.doc.getMap('sessions').unobserve(this.onSessionsSignal);
     this.doc.getMap('pins').unobserveDeep(this.onSettings);
     this.doc.off('update', this.onDocUpdate);
-    if (this.heartbeat) clearInterval(this.heartbeat);
+    this.heartbeat?.();
     if (this.beatLater) clearTimeout(this.beatLater);
-    if (this.hostAway) clearTimeout(this.hostAway);
+    this.hostAway?.();
     if (this.saveQuiet) clearTimeout(this.saveQuiet);
     if (this.saveLatest) clearTimeout(this.saveLatest);
+    for (const d of this.desks.values()) d.stop();
+    this.desks.clear();
     for (const c of this.conns.values()) c.stop();
     this.conns.clear();
     const access = this.managed;
@@ -524,6 +532,8 @@ export class RoomSession {
     const ids = new Set(this.infos.map((s) => s.id));
     for (const [id, c] of this.conns) {
       if (!ids.has(id)) {
+        this.desks.get(id)?.stop();
+        this.desks.delete(id);
         c.stop();
         this.conns.delete(id);
       }
@@ -566,6 +576,7 @@ export class RoomSession {
       room: this.doc,
       me: () => this.snapshot.me,
       kind: info.kind,
+      rivals: () => this.otherTabs(),
       onSent: () => {
         const access = this.managed;
         if (access) access.backend.noteSend(access.room.id);
@@ -609,8 +620,26 @@ export class RoomSession {
         }
         this.refreshSessions();
         for (const l of this.listeners) l();
+        // an answer just ended: the notes on a long conversation may be due
+        const streaming = conn.getSnapshot().streaming;
+        if (wasStreaming && !streaming) void this.desks.get(info.id)?.remember();
+        wasStreaming = streaming;
       },
     });
+    let wasStreaming = false;
+    if (info.kind === 'prompt') {
+      this.desks.set(
+        info.id,
+        new HostDesk(conn, {
+          pid: this.deps.pid,
+          roomDoc: this.doc,
+          isHost: () => this.isHost(),
+          sendPolicy: () => readSettings(this.doc)?.sendPolicy ?? 'everyone',
+          removed: () => removedPeople(this.doc),
+          ...(this.deps.provider ? { provider: this.deps.provider } : {}),
+        }),
+      );
+    }
     conn.start();
     return conn;
   }
@@ -641,6 +670,35 @@ export class RoomSession {
       };
     });
     this.update({ sessions });
+  }
+
+  /**
+   * Presses Send in a session. Only the host has the key, so the model is always called by the
+   * host's page: directly when this is the host, by asking it otherwise.
+   */
+  async send(
+    conn: SessionConn,
+    retry?: Retry,
+    tokens?: (text: string) => { tokens: number; exact: boolean } | null,
+  ): Promise<AskOutcome> {
+    const desk = this.desks.get(conn.id);
+    if (!this.isHost() && desk) return desk.ask(this.snapshot.me.name, retry);
+    const res = await sendPrompt(conn, retry, tokens, this.deps.provider);
+    if (res.ok) return res;
+    return {
+      ok: false,
+      reason: res.reason === 'lost' ? 'busy' : res.reason,
+      ...(res.holder ? { holder: res.holder.name } : {}),
+    };
+  }
+
+  /** this person's other tabs and devices in the room (they hold the same key) */
+  private otherTabs(): number {
+    let n = 0;
+    this.awareness.getStates().forEach((state, clientId) => {
+      if (clientId !== this.awareness.clientID && readUser(state.user)?.pid === this.deps.pid) n++;
+    });
+    return n;
   }
 
   // -------------------------------------------------------------------------------------------
@@ -815,11 +873,11 @@ export class RoomSession {
       this.sync.state !== 'connecting' &&
       this.sync.state !== 'offline';
     if (!away) {
-      if (this.hostAway) clearTimeout(this.hostAway);
+      this.hostAway?.();
       this.hostAway = null;
       return;
     }
-    this.hostAway ??= setTimeout(() => {
+    this.hostAway ??= timers.timeout(() => {
       this.hostAway = null;
       void this.beat();
     }, HOST_AWAY_MS + 1500);
@@ -831,7 +889,7 @@ export class RoomSession {
 
   private end(reason: 'removed' | 'deleted'): void {
     if (this.snapshot.ended) return;
-    if (this.heartbeat) clearInterval(this.heartbeat);
+    this.heartbeat?.();
     if (this.beatLater) clearTimeout(this.beatLater);
     this.heartbeat = this.beatLater = null;
     this.update({ ended: reason });
@@ -887,6 +945,8 @@ export class RoomSession {
     this.refreshSessions();
     this.watchHost();
     for (const c of this.conns.values()) c.refresh();
+    // (this page may just have become the host's)
+    for (const d of this.desks.values()) d.onAsks();
   };
 
   private readonly onSyncState = (state: SyncState) => {

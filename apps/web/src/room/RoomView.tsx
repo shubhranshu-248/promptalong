@@ -16,7 +16,6 @@ import {
 } from '@promptalong/core';
 import {
   DEFAULT_MODEL,
-  findEndpoint,
   modelLabel,
   type ProviderKind,
   type RoomModelChoice,
@@ -39,6 +38,8 @@ import { useContextBudget } from '../context/useContextBudget';
 import { matchesMedia, useMedia } from '../context/useMedia';
 import { useKeyStore } from '../keys/useKeyStore';
 import { AddKeyDialog, ModelDialog } from '../models/ModelDialog';
+import { hasKeyFor } from '../models/readiness';
+import { warmModel } from '../models/warm';
 import { isWebLlmReady } from '../models/webllm-state';
 import { realtimeConfig } from '../realtime';
 import { ThemeToggle } from '../components/ThemeToggle';
@@ -66,6 +67,9 @@ import { Avatar, Sidebar } from './Sidebar';
 import { STARTERS } from './starters';
 import { Thread } from './Thread';
 import { useRoomSnapshot, useSessionSnapshot } from './useRoomSession';
+
+/** what "Continue" sends after an answer that reached the model's length limit */
+const CONTINUE_PROMPT = 'Continue exactly where you stopped.';
 
 /** Export is rarely opened: its code is loaded when it is. */
 const ExportDialog = lazy(() => import('../export/ExportDialog'));
@@ -311,44 +315,59 @@ export function RoomFull({ name }: { name: string | null }) {
   );
 }
 
-/** The room's model runs on someone's key or computer: say who can press Send with it. */
+/** One key for the room: the host's. Says so to everyone else, and to a host who has no key yet. */
 function ModelNotice({
   model,
-  people,
+  host,
+  iAmHost,
   needsKey,
   onChange,
 }: {
   model: RoomModelChoice;
-  people: PersonView[];
+  host: PersonView | undefined;
+  iAmHost: boolean;
   needsKey: boolean;
   onChange: () => void;
 }) {
-  if (model.kind === 'mock') return null;
-  const setter = people.find((p) => p.pid === model.setBy);
-  const owner = setter && !setter.me ? setter.name : null;
-  let text: string;
-  if (model.kind === 'byok') {
-    const label = findEndpoint(model.endpoint)?.label ?? 'the provider';
-    if (!needsKey) return null;
-    text = owner
-      ? `This model uses ${owner}'s key, so only ${owner} can send with it. Add your own ${label} key, or pick another model.`
-      : `Add your own ${label} key to send, or pick a model you can use.`;
-  } else {
-    if (!owner) return null;
-    text = `This model runs on ${owner}'s ${model.kind === 'webllm' ? 'browser' : 'computer'}. To send yourself, start ${model.kind === 'webllm' ? 'the in-browser model' : 'Ollama'} too, or ask ${owner}.`;
-  }
+  if (iAmHost && !needsKey) return null;
   return (
     <div
       className="mt-2 flex flex-wrap items-center justify-center gap-x-3 gap-y-1 px-2 text-xs text-text-muted"
       data-testid="model-notice"
     >
-      {setter ? <Avatar person={setter} size={18} /> : null}
-      <span>{text}</span>
-      <button type="button" className="font-semibold text-accent underline" onClick={onChange}>
-        Change model
-      </button>
+      {iAmHost ? (
+        <>
+          <span>
+            Add your {modelLabel(model).split(' · ')[0]} key: it answers for the whole room.
+          </span>
+          <button type="button" className="font-semibold text-accent underline" onClick={onChange}>
+            Add key
+          </button>
+        </>
+      ) : host ? (
+        <>
+          <Avatar person={host} size={18} />
+          <span>Answers run on {host.name}&apos;s model. You need no key.</span>
+        </>
+      ) : null}
     </div>
   );
+}
+
+/** Why a Send did not start, in words. */
+function sendProblem(reason: string, holder?: string): string {
+  switch (reason) {
+    case 'busy':
+      return `${holder ?? 'Someone else'} pressed Send first.`;
+    case 'empty':
+      return 'The prompt is empty.';
+    case 'not-allowed':
+      return 'Only the host can press Send in this room.';
+    case 'no-model':
+      return 'The host has not started the model yet. Ask them to add their key or pick a model.';
+    default:
+      return "The host's browser did not answer. They may have lost connection; try again in a moment.";
+  }
 }
 
 function EmptyRoom({
@@ -539,7 +558,7 @@ function RoomWorkspace({
   const [addKeyOpen, setAddKeyOpen] = useState(false);
   const [pendingRetry, setPendingRetry] = useState<Retry | undefined>(undefined);
   const [notice, setNotice] = useState<string | null>(null);
-  const keys = useKeyStore();
+  useKeyStore(); // (draws again when a key is added or removed)
   const context = useContextBudget(session, snap, conn, ss);
   const tokensFor = useRef(context.tokensFor);
   useEffect(() => {
@@ -605,39 +624,43 @@ function RoomWorkspace({
   const lockedByOther = ss.lock !== null && ss.lock.session !== conn.sync.id;
   const sendingMine = ss.lock !== null && ss.lock.session === conn.sync.id;
   const model = ss.model;
-  const needsKey = model.kind === 'byok' && !keys.has(model.endpoint ?? '');
+  useEffect(() => {
+    if (iAmHost) warmModel(model);
+  }, [iAmHost, model]);
+  const needsKey = iAmHost && model.kind === 'byok' && !hasKeyFor(model);
   const blocked: string | null = !online
     ? 'Send works again when you are back online.'
     : hostOnly && !iAmHost
       ? `Only ${host?.name ?? 'the host'} (host) can press Send in this room.`
-      : lockedByOther
-        ? `Send is free again when ${ss.lock?.name ?? 'their'}'s answer ends.`
-        : context.budget.over > 0
-          ? `Too long for this model: remove about ${context.budget.over.toLocaleString('en-US')} tokens (see Context).`
-          : null;
+      : !iAmHost && !host
+        ? 'The host is away, and answers run on their model. Send works again when they are back.'
+        : lockedByOther
+          ? `Send is free again when ${ss.lock?.name ?? 'their'}'s answer ends.`
+          : context.budget.over > 0
+            ? `Too long for this model: remove about ${context.budget.over.toLocaleString('en-US')} tokens (see Context).`
+            : null;
 
   const send = useCallback(
     (retryText?: Retry) => {
       const choice = conn.getSnapshot().model;
-      if (choice.kind === 'byok' && !keys.has(choice.endpoint ?? '')) {
+      if (iAmHost && choice.kind === 'byok' && !hasKeyFor(choice)) {
         setPendingRetry(retryText);
         setAddKeyOpen(true);
         return;
       }
-      if (choice.kind === 'webllm' && !isWebLlmReady(choice.model)) {
+      if (iAmHost && choice.kind === 'webllm' && !isWebLlmReady(choice.model)) {
         setNotice('Start the in-browser model first - it downloads once, then answers at once.');
         openModel('webllm');
         return;
       }
       setNotice(null);
-      void sendPrompt(conn, retryText, (text) => tokensFor.current(text)).then((r) => {
-        if (r.ok) return;
-        if (r.reason === 'lost' || r.reason === 'busy') {
-          setNotice(`${r.holder?.name ?? 'Someone else'} pressed Send first.`);
-        }
-      });
+      void session
+        .send(conn, retryText, (text) => tokensFor.current(text))
+        .then((r) => {
+          if (!r.ok) setNotice(sendProblem(r.reason, r.holder));
+        });
     },
-    [conn, keys, openModel],
+    [session, conn, iAmHost, openModel],
   );
 
   const title = snap.settings?.name ?? formatRoomCode(session.code);
@@ -989,8 +1012,15 @@ function RoomWorkspace({
                         onRetry: (turn: TurnView) => {
                           send({ text: turn.prompt.text, spans: turn.prompt.spans });
                         },
-                        onChangeModel: () => {
-                          openModel();
+                        ...(iAmHost && closed === null
+                          ? {
+                              onChangeModel: () => {
+                                openModel();
+                              },
+                            }
+                          : {}),
+                        onContinue: () => {
+                          send({ text: CONTINUE_PROMPT, spans: [] });
                         },
                         onUpdateKey: (turn: TurnView) => {
                           openModel(turn.provider.kind === 'byok' ? 'byok' : undefined);
@@ -1002,15 +1032,23 @@ function RoomWorkspace({
                             );
                           }
                         },
-                        onCompare: (turn: TurnView) => {
-                          // a long draft does not matter here: the comparison sends an earlier prompt
-                          const why = blocked?.startsWith('Too long') ? null : blocked;
-                          if (why) {
-                            setNotice(why);
-                            return;
-                          }
-                          setComparing(turn);
-                        },
+                        ...(iAmHost
+                          ? {
+                              onCompare: (turn: TurnView) => {
+                                // a long draft does not matter here: the comparison sends an earlier prompt
+                                const why = sendingMine
+                                  ? 'Compare again when the answer has ended.'
+                                  : blocked?.startsWith('Too long')
+                                    ? null
+                                    : blocked;
+                                if (why) {
+                                  setNotice(why);
+                                  return;
+                                }
+                                setComparing(turn);
+                              },
+                            }
+                          : {}),
                         isPinned: (turn: TurnView) => pinOf(session.doc, conn.id, turn.id) !== null,
                         onPin: (turn: TurnView) => {
                           const existing = pinOf(session.doc, conn.id, turn.id);
@@ -1099,10 +1137,11 @@ function RoomWorkspace({
                           ) : null}
                           <ModelNotice
                             model={model}
-                            people={snap.people}
+                            host={host}
+                            iAmHost={iAmHost}
                             needsKey={needsKey}
                             onChange={() => {
-                              openModel();
+                              openModel('byok');
                             }}
                           />
                         </>
@@ -1117,9 +1156,13 @@ function RoomWorkspace({
                         setCtxTab('context');
                         setCtxOpen((o) => !o);
                       }}
-                      onModel={() => {
-                        openModel();
-                      }}
+                      onModel={
+                        iAmHost
+                          ? () => {
+                              openModel();
+                            }
+                          : null
+                      }
                     />
                   )}
                 </div>
@@ -1162,7 +1205,6 @@ function RoomWorkspace({
         open={modelOpen}
         onOpenChange={setModelOpen}
         current={model}
-        myName={me.name}
         {...(modelFocus ? { focus: modelFocus } : {})}
         onUse={(choice: RoomModelChoice) => {
           setRoomModel(conn.doc, { ...choice, setBy: me.pid });
@@ -1177,7 +1219,6 @@ function RoomWorkspace({
           if (!o) setComparing(null);
         }}
         current={model}
-        myName={me.name}
         title="Compare with another model"
         action="Send to this model"
         description="The same prompt, with the same context and history, goes to the model you pick. Both answers show side by side; the session's model does not change."
@@ -1206,9 +1247,8 @@ function RoomWorkspace({
         open={addKeyOpen}
         onOpenChange={setAddKeyOpen}
         choice={model}
-        myName={me.name}
         onSaved={() => {
-          void sendPrompt(conn, pendingRetry, (text) => tokensFor.current(text));
+          void session.send(conn, pendingRetry, (text) => tokensFor.current(text));
         }}
         onUseDefault={() => {
           setRoomModel(conn.doc, { ...DEFAULT_MODEL, setBy: me.pid });

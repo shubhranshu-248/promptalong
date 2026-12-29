@@ -1,6 +1,7 @@
 import {
   RoomSync,
   StreamCoordinator,
+  TurnCache,
   chatArray,
   chatUnread,
   conversation,
@@ -14,6 +15,7 @@ import {
   readRoomModel,
   readSettings,
   readSystemLine,
+  setRoomModel,
   turnLabels,
   unpackState,
   type ChatMessageView,
@@ -23,7 +25,12 @@ import {
   type Transport,
   type TurnView,
 } from '@promptalong/core';
-import { readModelChoice, type RoomModelChoice } from '@promptalong/providers';
+import {
+  modelLimits,
+  readModelChoice,
+  sameChoice,
+  type RoomModelChoice,
+} from '@promptalong/providers';
 import { Awareness } from 'y-protocols/awareness';
 import * as Y from 'yjs';
 import type { ActionResult, SessionKind } from '../backend/types';
@@ -100,6 +107,8 @@ export interface SessionConnDeps {
   isDefault: boolean;
   /** 'chat' = General (messages only, no prompt) */
   kind?: SessionKind;
+  /** other pages that could call the model at the same moment (the host's other tabs) */
+  rivals?: () => number;
   /** called after this page started a Send (counted for the home page's numbers) */
   onSent?: () => void;
   /** this page prepares the session's prompt when it has none (the host's page) */
@@ -137,6 +146,7 @@ export class SessionConn {
   /** how many turns (and finished answers) this person has seen */
   private seen = { turns: 0, done: 0, messages: 0 };
   private queued = false;
+  private readonly cache = new TurnCache();
 
   constructor(deps: SessionConnDeps) {
     this.deps = deps;
@@ -149,7 +159,7 @@ export class SessionConn {
       pid: deps.pid,
       session: this.sync.id,
       name: () => deps.me().name,
-      peers: () => this.others().length,
+      peers: () => deps.rivals?.() ?? this.others().length,
       online: () => this.sync.state === 'synced' || this.sync.state === 'alone',
       room: () => deps.room,
       ...(deps.now ? { now: deps.now } : {}),
@@ -173,6 +183,15 @@ export class SessionConn {
       messages: [],
       mentions: 0,
     };
+  }
+
+  /** The provider takes less than the model's window: everyone builds requests for this size now. */
+  learnWindow(choice: RoomModelChoice, window: number): void {
+    for (const doc of [this.doc, this.deps.room]) {
+      const current = readModelChoice(readRoomModel(doc));
+      if (!sameChoice(current, choice) || modelLimits(current).contextWindow <= window) continue;
+      setRoomModel(doc, { ...current, window });
+    }
   }
 
   noteSent(): void {
@@ -316,7 +335,7 @@ export class SessionConn {
 
   /** Everything here now counts as read. */
   markSeen(): void {
-    const turns = listTurns(this.doc);
+    const turns = listTurns(this.doc, this.cache);
     this.seen = {
       turns: turns.length,
       done: turns.filter((t) => t.status !== 'streaming').length,
@@ -465,7 +484,8 @@ export class SessionConn {
   };
 
   /** Answers grow many times a second: refresh at most once per frame. */
-  private readonly onTurns = () => {
+  private readonly onTurns = (events: Y.YEvent<Y.AbstractType<unknown>>[]) => {
+    this.cache.changed(events);
     if (this.queued) return;
     this.queued = true;
     const run = () => {
@@ -507,7 +527,8 @@ export class SessionConn {
         host: p.pid === hostPid,
         ...(lock?.pid === p.pid ? { activity: 'sending' as const } : {}),
       }));
-    const turns = listTurns(this.doc);
+    const turns = listTurns(this.doc, this.cache);
+    const path = conversation(this.doc, turns);
     const done = turns.filter((t) => t.status !== 'streaming').length;
     const messages = this.kind === 'chat' ? listMessages(this.doc) : [];
     const chat = this.visible
@@ -523,8 +544,8 @@ export class SessionConn {
       state: this.sync.state,
       people,
       turns,
-      path: conversation(this.doc),
-      labels: Object.fromEntries(turnLabels(this.doc)),
+      path,
+      labels: Object.fromEntries(turnLabels(this.doc, path)),
       lock,
       model: readModelChoice(own ?? readRoomModel(this.deps.room)),
       context: listContext(this.doc),
@@ -541,10 +562,20 @@ export class SessionConn {
   private patch(change: Partial<SessionSnapshot>): void {
     const next = { ...this.snapshot, ...change };
     const changed = (Object.keys(change) as (keyof SessionSnapshot)[]).some(
-      (k) => JSON.stringify(next[k]) !== JSON.stringify(this.snapshot[k]),
+      (k) => !same(next[k], this.snapshot[k]),
     );
     if (!changed) return;
     this.snapshot = next;
     this.deps.onChange();
   }
+}
+
+/** Lists of turns are compared turn by turn: a view that did not change is the same object. */
+function same(a: unknown, b: unknown): boolean {
+  if (a === b) return true;
+  if (Array.isArray(a) && Array.isArray(b)) {
+    if (a.length !== b.length) return false;
+    if (a.every((x, i) => x === b[i])) return true;
+  }
+  return JSON.stringify(a) === JSON.stringify(b);
 }

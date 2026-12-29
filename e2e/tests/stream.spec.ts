@@ -187,8 +187,10 @@ test.describe('send and shared stream', () => {
       await expect(lastTurn(meera).getByTestId('turn-meta')).toContainText('Interrupted');
       expect((await lastAnswer(meera)).length).toBeGreaterThan(0);
       await expect(meera.page.getByTestId('send-button')).toHaveAccessibleName('Send');
+      // the host left and answers run on their model: the others are told, and can keep writing
       await writePrompt(meera, 'Again please');
-      await expect(meera.page.getByTestId('send-button')).toBeEnabled();
+      await expect(meera.page.getByTestId('send-button')).toBeDisabled();
+      await expect(meera.page.getByText(/^The host is away/u)).toBeVisible();
     } finally {
       await closeAll([aarav, meera]);
     }
@@ -238,21 +240,29 @@ async function pageStorage(page: Page): Promise<string> {
   });
 }
 
-test.describe('your own key', () => {
-  test('the key goes only to the chosen provider, from the sender’s browser', async ({
+test.describe('the host’s key', () => {
+  test('goes only to the chosen provider, from the host’s browser, also when others send', async ({
     browser,
   }) => {
     const aarav = await person(browser, 'Aarav');
     const meera = await person(browser, 'Meera');
     const people = [aarav, meera];
     const leaks: string[] = [];
-    const providerCalls: { auth: string | null; body: string | null }[] = [];
+    const providerCalls: { from: string; auth: string | null; body: string | null }[] = [];
     try {
       for (const p of people) {
         // the provider answers with a tiny SSE stream (no real network)
         await p.context.route('https://openrouter.ai/**', async (route) => {
           const req = route.request();
+          if (req.url().endsWith('/models')) {
+            await route.fulfill({
+              json: { data: [{ id: 'openrouter/free' }] },
+              headers: { 'Access-Control-Allow-Origin': '*' },
+            });
+            return;
+          }
           providerCalls.push({
+            from: p.name,
             auth: await req.headerValue('authorization'),
             body: req.postData(),
           });
@@ -299,13 +309,15 @@ test.describe('your own key', () => {
 
       await aarav.page.getByTestId('model-button').click();
       const dialog = aarav.page.getByRole('dialog', { name: 'Model for this session' });
-      await dialog.getByText('Your own key', { exact: true }).click();
+      await dialog.getByText('Your API key', { exact: true }).click();
+      await dialog.getByLabel('Provider', { exact: true }).selectOption('openrouter');
       await dialog.getByTestId('key-input').fill(CANARY);
       await dialog.getByRole('button', { name: 'Use for this session' }).click();
       await expect(dialog).toBeHidden();
 
-      // Meera sees whose key it is, never the key
-      await expect(meera.page.getByTestId('model-notice')).toContainText("uses Aarav's key");
+      // Meera sees whose model it is, never the key, and cannot change it
+      await expect(meera.page.getByTestId('model-notice')).toContainText("Aarav's model");
+      await expect(meera.page.getByTestId('model-button')).toBeDisabled();
       await expect(meera.page.getByTestId('model-button')).toContainText('OpenRouter');
 
       await writePrompt(meera, 'Summarise the three survey answers in one table.');
@@ -318,11 +330,16 @@ test.describe('your own key', () => {
       expect(providerCalls[0]?.auth).toBe(`Bearer ${CANARY}`);
       expect(providerCalls[0]?.body ?? '').not.toContain(CANARY);
 
-      // Meera has no key: Send asks for her own key instead of using Aarav's
+      // Meera has no key and needs none: her Send runs on Aarav's key, in Aarav's browser
       await writePrompt(meera, 'again');
       await meera.page.getByTestId('send-button').click();
-      await expect(meera.page.getByRole('dialog', { name: 'Add your key to send' })).toBeVisible();
-      await meera.page.getByRole('button', { name: 'Close' }).click();
+      for (const p of people) {
+        await expect(p.page.getByTestId('turn-answer')).toHaveCount(2);
+        await expect(lastTurn(p)).toHaveAttribute('data-status', 'done');
+      }
+      expect(providerCalls).toHaveLength(2);
+      expect(providerCalls[1]?.from).toBe('Aarav');
+      await expect(aarav.page.getByText('Sent by Meera')).toBeVisible();
 
       for (const p of people) expect(await pageStorage(p.page)).not.toContain(CANARY);
       expect(await meera.page.content()).not.toContain(CANARY);

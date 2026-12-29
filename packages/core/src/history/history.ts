@@ -9,20 +9,16 @@ import { listTurns, type TurnView } from '../turns/turns';
  */
 
 /** The newest turn of the conversation (null = nothing sent yet). */
-export function tipOf(doc: Y.Doc): string | null {
-  return (
-    listTurns(doc)
-      .filter((t) => t.branchId === MAIN_BRANCH)
-      .at(-1)?.id ?? null
-  );
+export function tipOf(doc: Y.Doc, turns = listTurns(doc)): string | null {
+  return turns.filter((t) => t.branchId === MAIN_BRANCH).at(-1)?.id ?? null;
 }
 
 /** The conversation, oldest first: the parent chain from the newest turn. */
-export function conversation(doc: Y.Doc): TurnView[] {
-  const byId = new Map(listTurns(doc).map((t) => [t.id, t]));
+export function conversation(doc: Y.Doc, turns = listTurns(doc)): TurnView[] {
+  const byId = new Map(turns.map((t) => [t.id, t]));
   const out: TurnView[] = [];
   const seen = new Set<string>();
-  let id = tipOf(doc);
+  let id = tipOf(doc, turns);
   while (id && !seen.has(id)) {
     seen.add(id);
     const t = byId.get(id);
@@ -62,10 +58,10 @@ export function historyMessages(doc: Y.Doc): { role: 'user' | 'assistant'; conte
 }
 
 /** Short labels in order: T1, T2, T3… (a comparison of T2 is T2b) */
-export function turnLabels(doc: Y.Doc): Map<string, string> {
+export function turnLabels(doc: Y.Doc, path = conversation(doc)): Map<string, string> {
   const labels = new Map<string, string>();
   let n = 0;
-  for (const t of conversation(doc)) {
+  for (const t of path) {
     const of = t.compareOf ? labels.get(t.compareOf) : undefined;
     if (of) {
       labels.set(t.id, `${of}b`);

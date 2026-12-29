@@ -19,9 +19,15 @@ describe('schema', () => {
        where n.nspname = 'public' and c.relkind = 'r' order by c.relname`,
     );
     expect(tables.map((t) => t.relname)).toEqual([
+      'admin_log',
+      'admins',
+      'app_settings',
+      'client_errors',
       'contact_messages',
+      'device_bans',
       'legal_page_versions',
       'legal_pages',
+      'reports',
       'room_events_rl',
       'room_members',
       'room_snapshots',
@@ -31,13 +37,17 @@ describe('schema', () => {
       'sessions',
       'site_counters',
       'terms_acceptance',
+      'usage_daily',
     ]);
     expect(tables.every((t) => t.relrowsecurity)).toBe(true);
     const columns = await db.admin<{ column_name: string }>(
       `select column_name from information_schema.columns where table_schema = 'public'`,
     );
+    // (a setting's name, and counts of model tokens: neither is a credential)
+    const counts = ['key', 'input_tokens', 'output_tokens'];
     const suspicious = columns
       .map((c) => c.column_name)
+      .filter((name) => !counts.includes(name))
       .filter((name) => /key|secret|token|password|credential/iu.test(name));
     expect(suspicious).toEqual([]);
   });
@@ -50,7 +60,13 @@ describe('schema', () => {
     expect(fns.length).toBeGreaterThanOrEqual(16);
     for (const f of fns) expect(f.proconfig, f.proname).toContain('search_path=""');
     const invoker = fns.filter((f) => !f.prosecdef).map((f) => f.proname);
-    expect(invoker).toEqual(['clean_line', 'room_idle_days', 'room_json', 'room_session_name']);
+    expect(invoker).toEqual([
+      'clean_line',
+      'default_settings',
+      'room_json',
+      'room_session_name',
+      'valid_setting',
+    ]);
   });
 
   it('a visitor who is not signed in can do nothing', async () => {

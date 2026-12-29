@@ -9,6 +9,7 @@ import {
   ProviderError,
   modelLabel,
   modelLimits,
+  resolveEndpoint,
   scrubSecrets,
   type Provider,
   type RoomModelChoice,
@@ -37,32 +38,54 @@ export function describeError(error: unknown): TurnError {
  * this string (ADR-005): both call this one function.
  */
 export function buildBody(choice: RoomModelChoice, messages: AssembledMessage[]): string {
-  return providerFor(choice).buildRequestBody({ model: choice.model, messages });
+  // one of the two formats must say how long an answer may get
+  const maxTokens =
+    choice.kind === 'byok' && resolveEndpoint(choice)?.protocol === 'messages'
+      ? choice.maxOutput
+      : undefined;
+  return providerFor(choice).buildRequestBody({
+    model: choice.model,
+    messages,
+    quick: choice.quick !== false,
+    ...(maxTokens ? { maxTokens } : {}),
+  });
 }
 
-/**
- * Sends the room's shared prompt (or, for Retry, an earlier turn's prompt with its authors) with
- * the room's model. Only this browser calls the model; the answer reaches everyone through the
- * room document.
- */
 export interface Retry {
   text: string;
   spans: Span[];
 }
 
+export interface SendExtra {
+  /** another model than the session's (a comparison), and the turn it compares with */
+  choice?: RoomModelChoice;
+  compareOf?: string;
+  /** the person who pressed Send, when the host's page answers for them */
+  onBehalf?: { pid: string; name: string };
+  turnId?: string;
+}
+
+/** the smallest window a request is shrunk to when a provider keeps saying "too long" */
+const MIN_WINDOW = 2048;
+
+/**
+ * Sends the room's shared prompt (or, for Retry, an earlier turn's prompt with its authors) with
+ * the room's model. Only this browser calls the model; the answer reaches everyone through the
+ * room document. (In a room this runs in the host's browser: see host-desk.ts.)
+ */
 export function sendPrompt(
   session: SessionConn,
   retry?: Retry,
   tokens?: (text: string) => { tokens: number; exact: boolean } | null,
   /** the model to call instead of the room's one (tests use a fast scripted model) */
   override?: Provider,
-  /** another model than the session's (a comparison), and the turn it compares with */
-  extra?: { choice?: RoomModelChoice; compareOf?: string },
+  extra?: SendExtra,
 ): Promise<SendResult> {
   const snap = session.getSnapshot();
   const choice = extra?.choice ?? snap.model;
   const provider = override ?? providerFor(choice);
   const text = retry?.text ?? promptText(session.doc).trim();
+  let window = modelLimits(choice).contextWindow;
   const sent = session.stream.send({
     promptText: text,
     ...(retry ? { spans: retry.spans } : {}),
@@ -73,12 +96,24 @@ export function sendPrompt(
       ...(choice.endpoint ? { endpoint: choice.endpoint } : {}),
     },
     buildBody: (messages) => buildBody(choice, messages),
-    contextWindow: modelLimits(choice).contextWindow,
+    contextWindow: window,
     ...(extra?.compareOf ? { compareOf: extra.compareOf } : {}),
+    ...(extra?.onBehalf ? { onBehalf: extra.onBehalf } : {}),
+    ...(extra?.turnId ? { turnId: extra.turnId } : {}),
     ...(tokens ? { tokens } : {}),
     stream: (body, signal) => provider.stream(body, signal),
     clearPrompt: retry === undefined,
     describeError,
+    // The provider takes less than expected (a free plan, a smaller window): build the request
+    // again to fit, and remember the size so the next one fits from the start.
+    refit: (error) => {
+      if (!(error instanceof ProviderError) || error.code !== 'too-long') return null;
+      const named = error.limit && error.limit < window ? error.limit : Math.floor(window / 2);
+      if (named < MIN_WINDOW) return null;
+      window = named;
+      session.learnWindow(choice, named);
+      return named;
+    },
   });
   // the home page's live numbers count Sends (no content)
   void sent.then((res) => {

@@ -69,6 +69,12 @@ export class SupabaseBackend implements RoomBackend {
     return this.signIn;
   }
 
+  async accessToken(): Promise<string | null> {
+    if ((await this.uid()) === null) return null;
+    const { data } = await (await this.getClient()).auth.getSession();
+    return data.session?.access_token ?? null;
+  }
+
   async createRoom(input: {
     code: string;
     name: string;

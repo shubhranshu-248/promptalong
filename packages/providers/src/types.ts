@@ -13,6 +13,8 @@ export interface ModelInfo {
   /** the public encoding that counts this model's tokens exactly (hosted models only) */
   encoding?: 'o200k_base';
   free?: boolean;
+  /** the longest answer the model writes, in tokens (when the provider says) */
+  maxOutput?: number;
   /** GPU memory the in-browser model needs, in MB */
   sizeMb?: number;
 }
@@ -27,12 +29,16 @@ export interface ChatRequest {
   model: string;
   maxTokens?: number;
   temperature?: number;
+  /** ask models that think first to think briefly */
+  quick?: boolean;
 }
 
 export interface StreamChunk {
   text: string;
   done?: boolean;
   usage?: { input: number; output: number };
+  /** the answer was cut because it reached the model's length limit */
+  cut?: boolean;
 }
 
 export type Availability = { ok: true } | { ok: false; reason: string };
@@ -55,4 +61,20 @@ export interface RoomModelChoice {
   model: string;
   endpoint?: string;
   setBy?: string;
+  /** the model's name as its provider lists it (models the catalog does not know) */
+  name?: string;
+  /** its context window, as the provider lists it */
+  window?: number;
+  /** the longest answer it writes, as the provider lists it */
+  maxOutput?: number;
+  /** address of a custom endpoint (endpoint 'custom'), and the format it speaks */
+  baseUrl?: string;
+  protocol?: 'chat' | 'messages';
+  /** false = let thinking models think as long as they like */
+  quick?: boolean;
+  /**
+   * The person who set the model answers for the others while they are here: their browser makes
+   * the call with their key or model. Only a label: that browser asks its own person's setting.
+   */
+  shared?: boolean;
 }

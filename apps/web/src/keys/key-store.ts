@@ -104,6 +104,11 @@ export class KeyStore {
     return this.memory.has(endpoint) || this.remembered.has(endpoint);
   }
 
+  /** which keys are here, as one comparable value (names only) */
+  signature(): string {
+    return [...this.remembered, '|', ...this.memory.keys()].join(' ');
+  }
+
   isRemembered(endpoint: string): boolean {
     return this.remembered.has(endpoint);
   }

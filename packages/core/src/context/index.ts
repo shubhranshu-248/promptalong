@@ -29,6 +29,7 @@ export {
   CONTEXT_SEPARATOR,
   assemble,
   assembleRoom,
+  sessionHistorySpace,
   isRoomItemIncluded,
   ROOM_CONTEXT_OFF,
   setRoomItemIncluded,

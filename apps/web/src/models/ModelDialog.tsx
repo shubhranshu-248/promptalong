@@ -1,20 +1,21 @@
 import * as Dialog from '@radix-ui/react-dialog';
 import {
-  ENDPOINTS,
   TEST_MODEL,
   OLLAMA_SUGGESTED_MODEL,
   WEBLLM_MODELS,
-  findEndpoint,
+  keyIdFor,
+  modelLabel,
+  resolveEndpoint,
   ollamaOriginsHint,
   type ModelInfo,
   type ProviderKind,
   type RoomModelChoice,
 } from '@promptalong/providers';
 import { Button, cx } from '@promptalong/ui';
-import { useEffect, useId, useState, type ReactNode } from 'react';
+import { useEffect, useId, useRef, useState, type ReactNode } from 'react';
 import { keyStore } from '../keys/key-store';
-import { useKeyStore } from '../keys/useKeyStore';
 import { DialogShell } from '../room/dialogs';
+import { KeyNote, KeySection, type KeySectionHandle } from './KeySection';
 import { ollamaProvider, webLlmProvider } from './providers';
 import { cancelWebLlm, startWebLlm, useWebLlmState } from './webllm-state';
 
@@ -129,16 +130,6 @@ function ModelSelect({
   );
 }
 
-export function KeyNote({ endpointLabel, owner }: { endpointLabel: string; owner: string }) {
-  return (
-    <p className="mt-3 rounded-md bg-accent-soft px-3.5 py-3 text-sm leading-relaxed">
-      <b>Your key is yours.</b> It is stored only in this browser, sent only to {endpointLabel} when
-      you press Send, and never shared with the room, our server, logs or analytics. Other people in
-      the room see "{owner}'s key" - never the key itself.
-    </p>
-  );
-}
-
 interface OllamaStatus {
   state: 'checking' | 'found' | 'missing';
   models: ModelInfo[];
@@ -148,7 +139,6 @@ interface ModelDialogProps {
   open: boolean;
   onOpenChange: (open: boolean) => void;
   current: RoomModelChoice;
-  myName: string;
   onUse: (choice: RoomModelChoice) => void;
   /** open with this option selected (e.g. "download the in-browser model first") */
   focus?: ProviderKind;
@@ -167,32 +157,16 @@ function OpenModelDialog({
   open,
   onOpenChange,
   current,
-  myName,
   onUse,
   focus,
   title = 'Model for this session',
   action = 'Use for this session',
-  description = 'Everyone sees the same answer. Only the person who presses Send needs access to the model.',
+  description = 'You are the host, so your browser calls the model for everyone in the room. Nobody else needs a key.',
 }: ModelDialogProps) {
-  const ids = {
-    endpoint: useId(),
-    model: useId(),
-    key: useId(),
-    forget: useId(),
-    wl: useId(),
-    ol: useId(),
-  };
-  const keys = useKeyStore();
+  const ids = { wl: useId(), ol: useId() };
+  const keySection = useRef<KeySectionHandle>(null);
   const wl = useWebLlmState();
   const [kind, setKind] = useState<ProviderKind>(focus ?? current.kind);
-  const [endpoint, setEndpoint] = useState(current.endpoint ?? ENDPOINTS[0]?.id ?? 'openrouter');
-  const [byokModel, setByokModel] = useState(current.kind === 'byok' ? current.model : '');
-  const [keyInput, setKeyInput] = useState('');
-  const [forget, setForget] = useState(() =>
-    current.endpoint
-      ? keyStore.has(current.endpoint) && !keyStore.isRemembered(current.endpoint)
-      : false,
-  );
   const [webModel, setWebModel] = useState(
     current.kind === 'webllm' ? current.model : (WEBLLM_MODELS[0]?.id ?? ''),
   );
@@ -201,8 +175,6 @@ function OpenModelDialog({
   const [ollama, setOllama] = useState<OllamaStatus>({ state: 'checking', models: [] });
   const [ollamaModel, setOllamaModel] = useState(current.kind === 'ollama' ? current.model : '');
   const [error, setError] = useState<string | null>(null);
-
-  const ep = findEndpoint(endpoint) ?? ENDPOINTS[0];
 
   useEffect(() => {
     if (!open) return;
@@ -250,11 +222,6 @@ function OpenModelDialog({
   };
   useEffect(detectOllama, []);
 
-  const byokModels = ep?.models ?? [];
-  const effectiveByokModel =
-    byokModel && byokModels.some((m) => m.id === byokModel) ? byokModel : (byokModels[0]?.id ?? '');
-  const hasKey = keys.has(endpoint);
-
   const use = async () => {
     setError(null);
     switch (kind) {
@@ -262,18 +229,13 @@ function OpenModelDialog({
         onUse({ kind: 'mock', model: TEST_MODEL.model });
         break;
       case 'byok': {
-        if (keyInput.trim()) {
-          await keyStore.set(endpoint, keyInput, !forget);
-          setKeyInput('');
-        } else if (!hasKey) {
-          setError(`Paste your ${ep?.label ?? ''} key first.`);
+        const res = await keySection.current?.finish();
+        if (!res) return;
+        if ('problem' in res) {
+          setError(res.problem);
           return;
-        } else if (keys.remembered(endpoint) === forget) {
-          // the checkbox changed: move the key between "remembered" and "this tab only"
-          const k = await keyStore.get(endpoint);
-          if (k) await keyStore.set(endpoint, k, !forget);
         }
-        onUse({ kind: 'byok', endpoint, model: effectiveByokModel });
+        onUse(res.choice);
         break;
       }
       case 'webllm':
@@ -336,103 +298,12 @@ function OpenModelDialog({
           value="byok"
           checked={kind === 'byok'}
           onSelect={setKind}
-          title="Your own key"
+          title="Your API key"
           badge="stays in this browser"
           badgeTone="accent"
-          desc="Any OpenAI-compatible endpoint, including free tiers (OpenRouter, Groq, Google AI Studio)."
+          desc="A key from any provider. Free ones to start with: Groq, Google AI Studio, OpenRouter."
         >
-          <div className="grid grid-cols-2 gap-3 max-md:grid-cols-1">
-            <div>
-              <label className={label} htmlFor={ids.endpoint}>
-                Provider
-              </label>
-              <select
-                id={ids.endpoint}
-                className={field}
-                value={endpoint}
-                onChange={(e) => {
-                  setEndpoint(e.target.value);
-                  setByokModel('');
-                  setKeyInput('');
-                }}
-              >
-                {ENDPOINTS.map((e) => (
-                  <option key={e.id} value={e.id}>
-                    {e.label}
-                  </option>
-                ))}
-              </select>
-            </div>
-            <div>
-              <label className={label} htmlFor={ids.model}>
-                Model
-              </label>
-              <ModelSelect
-                id={ids.model}
-                models={byokModels}
-                value={effectiveByokModel}
-                onChange={setByokModel}
-              />
-            </div>
-          </div>
-          <label className={cx(label, 'mt-3.5')} htmlFor={ids.key}>
-            API key
-          </label>
-          <div className="relative">
-            <input
-              id={ids.key}
-              type="password"
-              autoComplete="off"
-              spellCheck={false}
-              value={keyInput}
-              placeholder={
-                hasKey ? '•••••••••••••••••••• (saved)' : `Paste your ${ep?.label ?? ''} key`
-              }
-              onChange={(e) => {
-                setKeyInput(e.target.value);
-              }}
-              className={cx(field, 'pr-[150px] font-mono')}
-              data-testid="key-input"
-            />
-            {hasKey && !keyInput ? (
-              <span className="pointer-events-none absolute top-1/2 right-3 -translate-y-1/2 text-xs text-text-muted">
-                {keys.remembered(endpoint) ? 'Saved on this device' : 'Only for this tab'}
-              </span>
-            ) : null}
-          </div>
-          <p className="mt-1.5 text-xs text-text-muted">
-            No key yet?{' '}
-            <a className="underline" href={ep?.keysUrl} target="_blank" rel="noreferrer noopener">
-              Create one at {ep?.label}
-            </a>
-            {hasKey ? (
-              <>
-                {' · '}
-                <button
-                  type="button"
-                  className="underline"
-                  onClick={() => {
-                    void keyStore.forget(endpoint);
-                  }}
-                >
-                  Remove the saved key
-                </button>
-              </>
-            ) : null}
-          </p>
-          <KeyNote endpointLabel={ep?.label ?? 'the provider'} owner={myName} />
-          <label className="mt-3 flex items-center gap-2.5 text-sm" htmlFor={ids.forget}>
-            <input
-              id={ids.forget}
-              type="checkbox"
-              checked={forget}
-              onChange={(e) => {
-                setForget(e.target.checked);
-              }}
-              className="size-4 accent-[var(--c-accent)]"
-            />
-            Forget the key when I close this tab
-          </label>
+          <KeySection current={current} handle={keySection} />
         </Option>
 
         <Option
@@ -561,8 +432,7 @@ function OpenModelDialog({
               Check again
             </Button>
             <span className="text-xs text-text-muted">
-              Only the person who presses Send needs Ollama. The answer streams to everyone in the
-              room.
+              Only you need Ollama. The answer streams to everyone in the room.
             </span>
           </div>
         </Option>
@@ -576,27 +446,24 @@ function OpenModelDialog({
   );
 }
 
-/** Mockup 10 B: the room uses a hosted model and this browser has no key for it. */
+/** The room uses a hosted model and the host's browser has no key for it (a new host, a new device). */
 export function AddKeyDialog({
   open,
   onOpenChange,
   choice,
-  myName,
   onSaved,
   onUseDefault,
 }: {
   open: boolean;
   onOpenChange: (open: boolean) => void;
   choice: RoomModelChoice;
-  myName: string;
   onSaved: () => void;
   onUseDefault: () => void;
 }) {
   const ids = { key: useId(), forget: useId() };
   const [value, setValue] = useState('');
   const [forget, setForget] = useState(false);
-  const ep = findEndpoint(choice.endpoint);
-  const model = ep?.models.find((m) => m.id === choice.model)?.label ?? choice.model;
+  const ep = resolveEndpoint(choice);
   return (
     <DialogShell
       open={open}
@@ -619,7 +486,7 @@ export function AddKeyDialog({
             variant="primary"
             disabled={!value.trim()}
             onClick={() => {
-              void keyStore.set(choice.endpoint ?? '', value, !forget).then(() => {
+              void keyStore.set(keyIdFor(choice), value, !forget).then(() => {
                 setValue('');
                 onOpenChange(false);
                 onSaved();
@@ -632,11 +499,8 @@ export function AddKeyDialog({
       }
     >
       <p className="mb-4 text-sm text-text-muted">
-        The room uses{' '}
-        <b className="text-text">
-          {ep?.label} · {model}
-        </b>
-        . You have no key for it in this browser.
+        The room uses <b className="text-text">{modelLabel(choice)}</b>. You have no key for it in
+        this browser.
       </p>
       <label className={label} htmlFor={ids.key}>
         {ep?.label} key
@@ -666,7 +530,7 @@ export function AddKeyDialog({
         />
         Forget the key when I close this tab
       </label>
-      <KeyNote endpointLabel={ep?.label ?? 'the provider'} owner={myName} />
+      <KeyNote via={ep?.via ?? 'direct'} endpointLabel={ep?.label ?? 'the provider'} />
     </DialogShell>
   );
 }

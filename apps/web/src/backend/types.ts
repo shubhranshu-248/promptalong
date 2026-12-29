@@ -99,6 +99,8 @@ export interface RoomBackend {
   readonly server: boolean;
   /** this browser's id on this backend; signs in on first use (null = not possible right now) */
   uid(): Promise<string | null>;
+  /** this browser's sign-in token, for the site's own functions (none without a server) */
+  accessToken?(): Promise<string | null>;
   createRoom(input: { code: string; name: string; displayName: string }): Promise<JoinResult>;
   joinRoom(code: string, displayName: string): Promise<JoinResult>;
   /** heartbeat: keeps the seat and reports what changed on the server */

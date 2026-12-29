@@ -63,6 +63,10 @@ export interface TurnView {
   stopRequestedBy?: string;
   /** why a turn was interrupted: the sender closed the page, or stopped sending heartbeats */
   interruptedReason?: 'left' | 'lost';
+  /** the answer stopped at the model's length limit: it can be continued */
+  cut?: boolean;
+  /** time until the first word arrived */
+  firstMs?: number;
 }
 
 const STATUSES = new Set<string>(['streaming', 'done', 'stopped', 'failed', 'interrupted']);
@@ -84,11 +88,11 @@ function readSpans(value: unknown): { from: number; to: number; uid: string }[] 
 
 const CONTEXT_KINDS = new Set<string>(['note', 'snippet', 'file']);
 
-/** Context records from the network: well-formed ones only, at most 20. */
+/** Context records from the network: well-formed ones only, at most 100. */
 function readContext(value: unknown): TurnContextRecord[] {
   if (!Array.isArray(value)) return [];
   const out: TurnContextRecord[] = [];
-  for (const r of value.slice(0, 20) as unknown[]) {
+  for (const r of value.slice(0, 100) as unknown[]) {
     if (typeof r !== 'object' || r === null) continue;
     const v = r as Record<string, unknown>;
     if (typeof v.itemId !== 'string' || typeof v.title !== 'string') continue;
@@ -179,15 +183,43 @@ export function readTurn(id: string, turn: Y.Map<unknown>): TurnView | null {
   if (stopRequestedBy) view.stopRequestedBy = stopRequestedBy;
   const reason = turn.get('interruptedReason');
   if (reason === 'left' || reason === 'lost') view.interruptedReason = reason;
+  if (turn.get('cut') === true) view.cut = true;
+  const firstMs = num(turn.get('firstMs'));
+  if (firstMs !== undefined) view.firstMs = firstMs;
   return view;
 }
 
+/**
+ * Views of turns that did not change, kept between reads: in a long conversation only the turn that
+ * is streaming is read again for each new piece of its answer.
+ */
+export class TurnCache {
+  private readonly views = new Map<string, { turn: Y.Map<unknown>; view: TurnView | null }>();
+
+  read(id: string, turn: Y.Map<unknown>): TurnView | null {
+    const known = this.views.get(id);
+    if (known?.turn === turn) return known.view;
+    const view = readTurn(id, turn);
+    this.views.set(id, { turn, view });
+    return view;
+  }
+
+  /** Forgets the turns these changes touched. */
+  changed(events: readonly Y.YEvent<Y.AbstractType<unknown>>[]): void {
+    for (const e of events) {
+      const id = e.path[0];
+      if (typeof id === 'string') this.views.delete(id);
+      else for (const key of e.changes.keys.keys()) this.views.delete(key);
+    }
+  }
+}
+
 /** The main history, oldest first. */
-export function listTurns(doc: Y.Doc): TurnView[] {
+export function listTurns(doc: Y.Doc, cache?: TurnCache): TurnView[] {
   const out: TurnView[] = [];
   turnsMap(doc).forEach((turn, id) => {
     if (!(turn instanceof Y.Map)) return;
-    const view = readTurn(id, turn);
+    const view = cache ? cache.read(id, turn) : readTurn(id, turn);
     if (view) out.push(view);
   });
   return out.sort((a, b) => a.createdAt - b.createdAt || (a.id < b.id ? -1 : 1));
