@@ -42,6 +42,17 @@ test('the production policy has no unsafe script sources', () => {
   }
 });
 
+test('rooms, the lobby and the admin panel are real pages, not the 404 page', async ({
+  request,
+}) => {
+  for (const path of ['/new', '/r/ABC234', '/pa-control']) {
+    const res = await request.get(path);
+    expect(res.status(), path).toBe(200);
+    expect(await res.text(), path).not.toContain('This page wandered off');
+  }
+  expect((await request.get('/nothing-here')).status()).toBe(404);
+});
+
 test('the app works under the production Content-Security-Policy', async ({ browser }) => {
   const aarav = await person(browser, 'Aarav');
   try {

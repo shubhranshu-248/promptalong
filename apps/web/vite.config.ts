@@ -6,6 +6,7 @@ import type { Plugin } from 'vite';
 import { defineConfig } from 'vitest/config';
 
 interface VercelConfig {
+  rewrites: { source: string; destination: string }[];
   headers: { source: string; headers: { key: string; value: string }[] }[];
 }
 
@@ -33,6 +34,19 @@ function productionHeaders(): Record<string, string> {
 }
 
 /**
+ * The addresses vercel.json rewrites to a page. The page is named without ".html": with cleanUrls
+ * on, Vercel answers a rewrite to "/app.html" with the 404 page.
+ */
+function rewritesTo(page: string): RegExp[] {
+  const vercel = JSON.parse(
+    readFileSync(new URL('./vercel.json', import.meta.url), 'utf8'),
+  ) as VercelConfig;
+  return vercel.rewrites
+    .filter((r) => r.destination === page)
+    .map((r) => new RegExp(`^${r.source.replace(/:\w+\*/u, '.*')}$`, 'u'));
+}
+
+/**
  * Public address of the site, used for the link-preview tags (they need absolute URLs). Defaults
  * to the Vercel address; set VITE_SITE_URL when the app moves to its own domain.
  */
@@ -40,14 +54,15 @@ const SITE_URL = (process.env.VITE_SITE_URL ?? 'https://promptalong.vercel.app')
 
 /**
  * `vite preview` serves the built site the way Vercel does (vercel.json): pages built ahead of
- * time by name ("/about" -> about.html), rooms and the lobby from app.html, /demo moved home, and
- * the 404 page for anything else.
+ * time by name ("/about" -> about.html), rooms, the lobby and the admin panel from
+ * app.html, /demo moved home, and the 404 page for anything else.
  */
 function previewLikeVercel(): Plugin {
   return {
     name: 'promptalong-preview-routes',
     configurePreviewServer(server) {
       const outDir = server.config.build.outDir;
+      const appPages = rewritesTo('/app');
       server.middlewares.use((req, res, next) => {
         const path = (req.url ?? '/').split('?')[0] ?? '/';
         if (path === '/demo') {
@@ -60,7 +75,7 @@ function previewLikeVercel(): Plugin {
           next();
           return;
         }
-        if (path === '/new' || path.startsWith('/r/')) {
+        if (appPages.some((source) => source.test(path))) {
           req.url = '/app.html';
           next();
           return;

@@ -24,9 +24,9 @@ Authentication > Users), sign in with the password and set it up again.
 
 ## What it can and cannot do
 
-- It shows numbers, rooms by their details (code, name, people, times, size), people, reports,
+- It shows numbers, rooms by their details (name, people, times, size), people, reports,
   contact messages, app errors, speed, limits and the log of admin actions.
-- It can close, reopen or delete a room, stop a device from joining, switch parts of the site off,
+- It can close or delete a room, stop a device from joining, switch parts of the site off,
   change limits and texts, show an announcement and edit the legal pages.
 - It never shows what is inside a room: no prompts, answers, chat messages, files or calls. The
   database has no function that returns them, also for reported rooms.
