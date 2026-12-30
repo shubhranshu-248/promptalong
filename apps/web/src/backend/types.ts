@@ -1,4 +1,4 @@
-import type { Transport } from '@promptalong/core';
+import type { AnswerNumbers, Transport } from '@promptalong/core';
 
 /**
  * Where rooms live. Three implementations (ADR-006, ADR-008): the Supabase project (production),
@@ -65,6 +65,13 @@ export type AccessFailure =
   | 'code-taken'
   /** the room was ended by its host or closed after days without use */
   | 'ended'
+  /** this browser may not use rooms (set by the site's admin) */
+  | 'banned'
+  /** the site is being worked on */
+  | 'maintenance'
+  /** starting / joining rooms is switched off for now */
+  | 'create-off'
+  | 'join-off'
   /** no connection to the server right now */
   | 'offline'
   /** the server refused or sign-in is not possible */
@@ -94,11 +101,28 @@ export type TouchResult =
   | { ok: true; room: RoomInfo }
   | { ok: false; reason: 'removed' | 'not-member' | 'offline' | 'unavailable' };
 
+/** One answer in numbers, for the site's own statistics. */
+export interface AnswerNote extends AnswerNumbers {
+  provider: string;
+  model: string;
+}
+
+export type ReportCategory = 'abuse' | 'sexual' | 'illegal' | 'spam' | 'privacy' | 'other';
+
+export interface ReportInput {
+  category: ReportCategory;
+  message: string;
+  /** the person the report is about (none = the room) */
+  person?: string | undefined;
+}
+
 export interface RoomBackend {
   /** false = no server: rooms live on this device only and cannot be locked */
   readonly server: boolean;
   /** this browser's id on this backend; signs in on first use (null = not possible right now) */
   uid(): Promise<string | null>;
+  /** this browser's sign-in token, for the site's own functions (none without a server) */
+  accessToken?(): Promise<string | null>;
   createRoom(input: { code: string; name: string; displayName: string }): Promise<JoinResult>;
   joinRoom(code: string, displayName: string): Promise<JoinResult>;
   /** heartbeat: keeps the seat and reports what changed on the server */
@@ -117,6 +141,14 @@ export interface RoomBackend {
   submitContact(input: ContactInput): Promise<ActionResult>;
   /** counts one Send for the home page's live numbers (no content); best effort */
   noteSend(roomId: string): void;
+  /** speed and size of one answer (no content); best effort */
+  noteAnswer(roomId: string, note: AnswerNote): void;
+  /** counts one voice call; refused when calls are switched off */
+  noteCall(roomId: string): Promise<ActionResult>;
+  /** tells the site's admin about a room or a person in it (what is written here, no content) */
+  reportRoom(roomId: string, report: ReportInput): Promise<ActionResult>;
+  /** an error in the app, without content; best effort */
+  reportError(error: { id: string; message: string; place: string; browser: string }): void;
   /** host only: closes the room for everyone (read-only, deleted 30 days later) */
   endRoom(roomId: string): Promise<ActionResult>;
   deleteRoom(roomId: string): Promise<ActionResult>;
@@ -161,6 +193,10 @@ const FAILURES: Record<string, AccessFailure> = {
   rate_limited: 'rate-limited',
   code_taken: 'code-taken',
   ended: 'ended',
+  banned: 'banned',
+  maintenance: 'maintenance',
+  create_off: 'create-off',
+  join_off: 'join-off',
 };
 
 const ACTIONS: Record<string, ActionFailure> = {

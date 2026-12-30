@@ -26,8 +26,9 @@ Everything runs on free tiers. Dependencies are limited to permissive licences, 
 ## Packages
 
 ```
-apps/web            the app: landing, lobby, room, settings
-packages/core       room document model, provenance, conversation tree, context assembly
+apps/web            the app: landing, lobby, room, admin panel, server functions (api/)
+apps/android        the Android app: the same web build, packed with Capacitor
+packages/core       room document model, provenance, history, context assembly
 packages/providers  one provider interface; mock, bring-your-own-key, in-browser and local backends
 packages/ui         design tokens and shared components
 packages/config     TypeScript, ESLint, Prettier and Tailwind presets
@@ -38,7 +39,7 @@ e2e/                Playwright tests
 ## Realtime
 
 - One Yjs document per room holds the prompt (a ProseMirror fragment), the room settings and the
-  people list; later it also holds turns, branches and context items. No secrets are ever stored in it.
+  people list; each session has its own document with its prompt, turns and context items. No secrets are ever stored in it.
 - `packages/core/src/sync` keeps the document and awareness in sync over a small broadcast
   `Transport` interface:
   - joining or reconnecting peers exchange state vectors in both directions, so edits made offline
@@ -58,9 +59,9 @@ e2e/                Playwright tests
 - Every room is also stored in the browser with y-indexeddb, so typing continues offline and syncs
   when the connection returns. The editor appears once the local copy has loaded and the first sync
   has answered, so nobody starts typing into an outdated document.
-- Colour slots (1-8) are handed out in join order. Each browser picks only its own slot from what it
+- Colour slots (1-16) are handed out in join order. Each browser picks only its own slot from what it
   sees, with one shared tie-break (earlier visit first, then id), so simultaneous joins never keep the
-  same colour. A ninth person sees "room full".
+  same colour. The seventeenth person sees "room full".
 - Room settings that everyone must see at once (name, "who can Send") live in the document; who
   may join, lock, remove and delete is decided by the database (see Rooms and access).
 
@@ -92,16 +93,29 @@ interface Provider {
 - **Mock**: scripted, deterministic streams with no network, for automated tests only. Builds for
   tests include it (`VITE_TEST_MODEL=1`); the site's own build does not. New rooms start with the
   smallest in-browser model.
-- **Bring your own key**: OpenAI-compatible streaming over `fetch`, from the browser straight to
-  the chosen provider.
+- **API key**: any provider in the catalog (`packages/providers/src/catalog`), or any address that
+  speaks one of the two common formats, streamed over `fetch`.
 - **In-browser**: a WebGPU model, lazy-loaded and run in a worker.
 - **Local**: a model server on `localhost`.
 
 A person's key is stored only in their own browser (IndexedDB, encrypted at rest with a
 non-extractable key), never in the room document, the database, URLs, logs or exports. The
-room only records `{ kind, model, endpoint, setBy }`. Only the sender's browser calls the model;
+room only records `{ kind, model, endpoint, setBy }`. Only the host's browser calls the model;
 it appends the answer to the turn's shared text every ~150 ms, so everyone sees one stream (and
 late joiners the answer so far) without anyone sharing a key.
+
+### One key for the room (ADR-014)
+
+- Only the host adds a key. A member's Send writes an _ask_ into the session document; the host's
+  page (`room/host-desk.ts`) takes it, checks who may send, calls the model with the host's key and
+  answers in the member's name. The key never leaves the host's browser, so the host's page must be
+  open: without a host, Send says so. Timers run in a worker, so a tab in the background still works.
+- Providers that refuse calls from web pages go through `api/relay.ts`: a streaming forwarder for
+  signed-in users, to an allow-list of hosts (or a public https address for a custom provider). It
+  stores and logs nothing.
+- Long conversations: older turns are condensed into notes by the same model, then shortened, then
+  left out, so a session goes on past the model's window (`packages/core/src/history`). The panel
+  says what was shortened.
 
 ### One stream at a time
 
@@ -112,35 +126,25 @@ late joiners the answer so far) without anyone sharing a key.
   the lock is still theirs, so two Sends at the same moment never both reach a model.
 - Anyone can press Stop: the sender's browser cancels the request and the answer so far is kept.
 
-## Provenance and the conversation tree
+## Provenance
 
 - Text typed by each person carries an `author` mark in the editor, so the prompt always shows
   who wrote what.
 - Each Send freezes a turn: the prompt text with author ranges, the context items included, the
   model, the SHA-256 of the exact request body, and the answer.
-- Branches have their own draft prompt (`draft:{id}`; main keeps `prompt`). A new branch's draft
-  starts as the prompt that came next on its source (edit and retry); that prompt is also the
-  merge base. `settings.activeBranch` decides which draft the shared editor shows, for everyone.
-- Turns form a tree through `parentId`; a branch's history is the parent chain from its newest
-  turn. Labels: T1, T2… on main, T2b, T3b… on branches.
-- Compare: a word diff of two prompts (a small LCS in `packages/core`, no dependency), added words
-  underlined in their writer's colour, answers side by side.
-- Merge: a three-way merge per paragraph. Each side is its draft, or its last sent prompt when
-  the draft is empty. Conflicts are resolved as ours / theirs / both; only changed paragraphs are
-  rewritten, so people typing elsewhere lose nothing. Each merge is recorded (who, from, into).
-- Fork room: a new room gets the turns along the chosen path and a frozen list of their authors,
-  marked with the room they came from. Nothing is ever deleted.
+- Compare sends an earlier prompt, with the same context and history, to a second model and shows
+  both answers side by side.
 
 ## Context and token budget
 
-- Each person can attach notes, snippets and `.txt` / `.md` files (text only, UTF-8, up to 200 KB
-  each, 20 per room). Files are read in the browser; the text goes into the room document. Each
+- Each person can attach notes, snippets and `.txt` / `.md` files (text only, UTF-8, up to 1 MB
+  each, 6 MB per room). Files are read in the browser; the text goes into the room document. Each
   item is its own map, so including or excluding it (anyone can, and the room sees who did) never
   re-sends its text. The owner can edit an item; the owner or the host can remove it.
 - One pure function, `assemble` (`packages/core/src/context`), builds the request in a fixed order:
   one leading system message holding the optional room line and every included item in creation
   order, each as `[context: {title} · {owner}]` + new line + text, separated by a blank line; then
-  the branch history; then the draft prompt. With no room line and nothing included there is no
+  the session's history; then the draft prompt. With no room line and nothing included there is no
   system message. Owner names are read from the room document only, so every browser builds the
   same bytes.
 - The Payload tab and Send call the same two functions (`assembleRoom`, then the provider's
@@ -151,9 +155,8 @@ late joiners the answer so far) without anyone sharing a key.
   per text. They are exact for models that use that encoding; a model running in the browser is
   counted with its own tokenizer once it is started; everything else is marked "about".
 - Budget = context window - room kept for the answer (1,024 tokens, or a quarter of a small
-  window). The bar shows prompt + history and each person's context. Over budget, Send is off for
-  everyone with "remove about N tokens"; nothing is trimmed silently.
-- Fork room copies the context items and the room line; compare shows what each turn used.
+  window). The bar shows prompt + history and each person's context. A draft that is too long by
+  itself turns Send off with "remove about N tokens"; nothing is trimmed silently.
 
 ## Rooms and access
 
@@ -161,14 +164,14 @@ late joiners the answer so far) without anyone sharing a key.
   gives it a real user id without an email. That id is the participant id on everything the
   person writes.
 - Rooms have a 6-character code from a 31-character alphabet without look-alike characters
-  (`packages/core/src/room-code.ts`) and hold up to 8 people.
+  (`packages/core/src/room-code.ts`) and hold up to 16 people.
 - The database (`supabase/migrations`): `rooms`, `room_members`, `room_snapshots` and a rate-limit
   table. Row-level security is on for every table: members can read their own room's rows and
   nobody writes a table directly. Every write goes through SQL functions that check the caller
   (`create_room`, `join_room`, `touch_room`, `leave_room`, `set_room_locked`, `remove_member`,
   `transfer_host`, `delete_room`, `save_snapshot`, `load_snapshot`).
 - `join_room` refuses when the room does not exist, the person was removed, the room is locked
-  (people who already have a seat may come back) or 8 people are active. A seat is active for
+  (people who already have a seat may come back) or 16 people are active. A seat is active for
   90 seconds after its last heartbeat (`touch_room`, every 30 seconds). Limits per person: 5 new
   rooms and 30 counted join attempts an hour.
 - The live channel is private: policies on `realtime.messages` let only people with a seat receive
@@ -196,10 +199,44 @@ late joiners the answer so far) without anyone sharing a key.
   with the same rules in memory (development and tests need no hosted service), and "this device
   only" when nothing is configured.
 
+## Voice (ADR-016)
+
+- A call belongs to one session and holds up to 5 people, each connected to each other
+  (`apps/web/src/voice`). Offers and answers travel over the session's private channel (message type
+  `rtc`, for one page); the page with the smaller id offers, and repeats until it is answered.
+  The call lives in the page, not the session view, so it goes on while its person reads elsewhere.
+- `api/ice.ts` gives signed-in users the STUN server and, when `METERED_DOMAIN` and
+  `METERED_API_KEY` are set, relay servers for strict networks.
+- Mute and removal by the host are messages the receiving page checks against the room's host.
+- Dictation uses the browser's (or Android's) speech recognition, with a preview before anything
+  goes into the prompt.
+- A transcript runs only while the host has it on and is in the call. With a Groq or OpenAI key the
+  host's page turns each voice into text; otherwise every speaker's browser does its own. People who
+  opt out are never listened to. It ends as a context item.
+
+## Admin panel (ADR-015)
+
+- `/pa-control` (not linked, not indexed) needs a Supabase user listed in `public.admins`, with the
+  second sign-in step once it is set up. Every number and action is a SQL function that checks
+  `is_admin()`; actions are logged in `admin_log`.
+- It shows rooms by their details and numbers. No function returns room content, not even for a
+  reported room.
+- Switches (create, join, voice, maintenance), limits, texts and the announcement are rows in
+  `app_settings`; the site reads the public ones with `public_config()`, and the database applies
+  the gates itself.
+- See [runbooks/admin.md](runbooks/admin.md).
+
+## Android app (ADR-017)
+
+The app is this site's own build inside a Capacitor shell, so both are the same product from the same
+code. `src/native.ts` tells them apart where they must differ: links use the site's address, exports
+open the share sheet, speech uses `SpeechPlugin.java`. `.github/workflows/android.yml` builds it. See
+[runbooks/android.md](runbooks/android.md).
+
 ## Export
 
-Any branch exports as Markdown (readable) or JSON (prompt segments with authors, context, model,
-request hash, the branch tree), with or without context and author names. It is built in the
+A session, or the whole room, exports as PDF, Markdown or JSON (prompt segments with authors,
+context, model, request hash), with or without context and author names. It is built in the
 browser from the room document, which never holds a model key.
 
 ## Public pages
@@ -223,7 +260,8 @@ rest arrives; a table appears once its separator row has).
 ## Security headers
 
 `apps/web/vercel.json` sends a Content-Security-Policy (scripts only from the site itself, plus
-WebAssembly for the in-browser model; connections only to Supabase, the four key providers,
+WebAssembly for the in-browser model; connections only to Supabase, the key providers that
+answer web pages,
 Ollama on localhost and the in-browser model's download hosts; no framing, no plugins),
 `X-Frame-Options`, `nosniff`, a strict referrer policy, HSTS and a same-origin opener policy.
 `vite preview` sends the same headers, so every end-to-end test runs under the production policy.
@@ -233,7 +271,7 @@ Ollama on localhost and the in-browser model's download hosts; no framing, no pl
 Every pull request runs: no-trace check, licence allow-list, ESLint, Prettier, TypeScript, Vitest,
 production build, first-load JS budget, and Playwright end-to-end tests over the local relay: two to
 four people typing at once (no lost or duplicated characters), a network cut and reconnect, reload
-and late join, per-person undo, keystroke-to-other-screen latency, the 8-person limit, payload
+and late join, per-person undo, keystroke-to-other-screen latency, the 16-person limit, payload
 equality (the panel's string is the intercepted request body and hashes to the stored request
 hash), a context toggle reaching everyone in under a second, and axe accessibility checks.
 

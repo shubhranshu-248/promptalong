@@ -369,7 +369,11 @@ describe('Send with context', () => {
       describeError: () => ({ code: 'other', message: 'x' }),
     });
     expect(res.ok).toBe(true);
-    await until(() => listTurns(b.doc)[0]?.status === 'done');
+    // (the hashes are worked out while the model is already answering)
+    await until(() => {
+      const t = listTurns(b.doc)[0];
+      return t?.status === 'done' && t.requestHash !== '';
+    });
 
     expect(posted).toEqual([shown]);
     const turn = listTurns(b.doc)[0];
@@ -397,13 +401,13 @@ describe('Send with context', () => {
 });
 
 describe('token budget', () => {
-  it('keeps room for the answer: at most 8,192 tokens or a quarter of a smaller window', () => {
+  it('keeps room for the answer: at most 16,384 tokens or a quarter of a smaller window', () => {
     expect(answerReserve(8192)).toBe(2048);
     expect(promptBudget(8192)).toBe(6144);
     expect(answerReserve(2048)).toBe(512);
-    expect(answerReserve(128_000)).toBe(8192);
-    expect(promptBudget(128_000)).toBe(119_808);
-    expect(promptBudget(1_048_576)).toBe(1_040_384);
+    expect(answerReserve(128_000)).toBe(16_384);
+    expect(promptBudget(128_000)).toBe(111_616);
+    expect(promptBudget(1_048_576)).toBe(1_032_192);
     expect(messageOverhead(0)).toBe(0);
     expect(messageOverhead(3)).toBe(15);
   });

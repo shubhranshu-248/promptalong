@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- the PromptAlong mark, inside the safe circle of an adaptive icon -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <group
+        android:translateX="24"
+        android:translateY="24"
+        android:scaleX="0.9375"
+        android:scaleY="0.9375">
+        <path android:pathData="M12,15 C27,15 30,32 40,32" android:strokeColor="#FF6B5E" android:strokeWidth="8" android:strokeLineCap="round" />
+        <path android:pathData="M12,32 H40" android:strokeColor="#7C9BFF" android:strokeWidth="8" android:strokeLineCap="round" />
+        <path android:pathData="M12,49 C27,49 30,32 40,32" android:strokeColor="#E5A93B" android:strokeWidth="8" android:strokeLineCap="round" />
+        <path android:pathData="M42,32 a8,8 0 1,0 16,0 a8,8 0 1,0 -16,0" android:fillColor="#F7F6F2" />
+    </group>
+</vector>

@@ -13,6 +13,7 @@ import {
   SearchIcon,
   SidebarIcon,
 } from './icons';
+import { siteOrigin } from '../native';
 import type { PersonView } from './session';
 
 const ACTIVITY: Record<PersonView['activity'], string> = {
@@ -192,11 +193,12 @@ export function Sidebar({
   onSearch?: () => void;
 }) {
   const [copied, copy] = useCopied();
-  const link = `${window.location.origin}/r/${code}`;
+  const link = `${siteOrigin()}/r/${code}`;
   const self = people.find((p) => p.me);
   return (
     <aside
       aria-label="Room"
+      data-drawer={open ? 'open' : undefined}
       className={cx(
         'z-[45] flex w-[272px] flex-none flex-col border-r border-border bg-surface',
         'max-lg:fixed max-lg:inset-y-0 max-lg:left-0 max-lg:shadow-lg max-lg:transition-transform max-lg:duration-200',

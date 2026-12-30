@@ -15,6 +15,8 @@ describe('chat composer mentions', () => {
         me="a"
         replyTo={null}
         replyName=""
+        inCall={false}
+        onDictateBusy={() => undefined}
         onCancelReply={() => undefined}
         onSend={() => true}
       />,

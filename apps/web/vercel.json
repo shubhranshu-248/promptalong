@@ -11,7 +11,15 @@
   ],
   "rewrites": [
     {
+      "source": "/.well-known/assetlinks.json",
+      "destination": "/api/assetlinks"
+    },
+    {
       "source": "/new",
+      "destination": "/app.html"
+    },
+    {
+      "source": "/pa-control",
       "destination": "/app.html"
     },
     {
@@ -39,7 +47,7 @@
       ]
     },
     {
-      "source": "/(r/.*|new|app)",
+      "source": "/(r/.*|new|app|pa-control)",
       "headers": [
         {
           "key": "X-Robots-Tag",
@@ -60,11 +68,11 @@
         },
         {
           "key": "Permissions-Policy",
-          "value": "camera=(), microphone=(), geolocation=()"
+          "value": "camera=(), microphone=(self), geolocation=()"
         },
         {
           "key": "Content-Security-Policy",
-          "value": "default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self'; connect-src 'self' https://*.supabase.co wss://*.supabase.co https://openrouter.ai https://api.groq.com https://generativelanguage.googleapis.com https://api.openai.com http://localhost:11434 http://127.0.0.1:11434 https://huggingface.co https://*.huggingface.co https://*.hf.co https://raw.githubusercontent.com; worker-src 'self' blob:; manifest-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'"
+          "value": "default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self'; connect-src 'self' https://*.supabase.co wss://*.supabase.co https://openrouter.ai https://api.groq.com https://generativelanguage.googleapis.com https://api.openai.com https://api.anthropic.com http://localhost:11434 http://127.0.0.1:11434 https://huggingface.co https://*.huggingface.co https://*.hf.co https://raw.githubusercontent.com; worker-src 'self' blob:; manifest-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'"
         },
         {
           "key": "X-Frame-Options",
@@ -80,5 +88,11 @@
         }
       ]
     }
-  ]
+  ],
+  "regions": ["bom1"],
+  "functions": {
+    "api/*.ts": {
+      "maxDuration": 300
+    }
+  }
 }

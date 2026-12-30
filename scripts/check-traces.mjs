@@ -29,6 +29,9 @@ const asciiRe = new RegExp(patterns.slice(0, -1).join('|'), 'i');
 
 // Only model/vendor names in the provider catalog are allowed to match.
 const EXEMPT_DIRS = ['packages/providers/src/catalog/'];
+// The address of one model provider contains its name: allowed only as this exact host name, in the
+// site's list of addresses pages may call (the security policy).
+const EXEMPT_HOSTS = { 'apps/web/vercel.json': `api.${patterns[3]}.com` };
 // Local-only files that must never be committed.
 const toolName = patterns[2] ?? ''; // the assistant tool name, decoded above
 const FORBIDDEN_PATH_RE = new RegExp(
@@ -76,7 +79,9 @@ function scanTree() {
       if (buf.includes(Buffer.from(patterns.at(-1) ?? '', 'utf8')))
         hits.push(`${file}: binary contains emoji`);
     } else {
-      scanText(file, buf.toString('utf8'));
+      const host = EXEMPT_HOSTS[file];
+      const text = buf.toString('utf8');
+      scanText(file, host ? text.replaceAll(`https://${host}`, 'https://') : text);
     }
   }
   return files.length;

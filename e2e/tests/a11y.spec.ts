@@ -28,7 +28,7 @@ for (const scheme of ['light', 'dark'] as const) {
           // the room itself (name already chosen), not the join gate
           await page.addInitScript(() => {
             window.localStorage.setItem('promptalong:name', 'Aarav');
-            window.localStorage.setItem('promptalong:terms', '2026-12-03');
+            window.localStorage.setItem('promptalong:terms', '2026-12-29');
           });
         }
         await page.goto(path.replace('?named', ''));

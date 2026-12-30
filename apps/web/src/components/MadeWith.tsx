@@ -1,4 +1,5 @@
 import { cx } from '@promptalong/ui';
+import { useSiteConfig } from '../site/config';
 
 /**
  * "Made with ♥ by Shubh and Sidak". The heart is drawn in the text colour, so it is black on the
@@ -11,6 +12,14 @@ export function MadeWith({
   className?: string;
   testId?: string;
 }) {
+  const custom = useSiteConfig().creditLine.trim();
+  if (custom) {
+    return (
+      <p className={cx('text-text', className)} data-testid={testId}>
+        {custom}
+      </p>
+    );
+  }
   return (
     <p className={cx('text-text', className)} data-testid={testId}>
       Made with{' '}

@@ -3,6 +3,7 @@ import { IndexeddbPersistence } from 'y-indexeddb';
 import type { RoomBackend, RoomInfo } from '../backend';
 import { realtimeConfig } from '../realtime';
 import { RoomSession, type CreateOptions, type RoomSnapshot } from './session';
+import { startSteadyTimers } from './steady-timers';
 import type { SessionConn, SessionSnapshot } from './session-conn';
 
 declare global {
@@ -34,6 +35,7 @@ export function useRoomSession(
   const initial = useRef({ name, create, open });
   useEffect(() => {
     const { backend, room, uid, slot } = initial.current.open;
+    startSteadyTimers();
     const s = new RoomSession({
       code,
       pid: uid,

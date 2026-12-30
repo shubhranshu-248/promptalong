@@ -12,6 +12,7 @@ import { SiteNav } from '../components/SiteNav';
 import { cleanCodeChar } from './code';
 import { NameField } from '../room/dialogs';
 import { AgeTerms } from '../components/AgeTerms';
+import { useSiteConfig } from '../site/config';
 import { acceptTermsHere, hasAcceptedTerms } from '../site/terms';
 import { getDisplayName, saveDisplayName } from '../room/identity';
 
@@ -105,6 +106,9 @@ export function CodeInput({
 
 export function LobbyPage() {
   const navigate = useNavigate();
+  const site = useSiteConfig();
+  const createOff = site.maintenance || !site.allowCreate;
+  const joinOff = site.maintenance || !site.allowJoin;
   const location = useLocation();
   const [roomName, setRoomName] = useState('');
   const [hostOnly, setHostOnly] = useState(false);
@@ -254,9 +258,20 @@ export function LobbyPage() {
               </span>
             </span>
           </label>
-          <Button type="submit" variant="primary" size="lg" className="mt-5 w-full rounded-xl">
+          <Button
+            type="submit"
+            variant="primary"
+            size="lg"
+            className="mt-5 w-full rounded-xl"
+            disabled={createOff}
+          >
             Create room
           </Button>
+          {createOff ? (
+            <p className="mt-2 text-sm text-text-muted" role="status">
+              New rooms are switched off for the moment. Please come back a little later.
+            </p>
+          ) : null}
         </form>
 
         <div className="my-8 flex items-center gap-3 text-xs text-text-muted" aria-hidden="true">
@@ -295,9 +310,21 @@ export function LobbyPage() {
               ? 'Codes are 6 letters and numbers, like K7Q-M2X.'
               : 'Or open the link your teammate shared.'}
           </p>
-          <Button type="submit" size="lg" className="mt-4 w-full rounded-xl">
+          <Button
+            type="submit"
+            size="lg"
+            className="mt-4 w-full rounded-xl"
+            disabled={site.maintenance}
+          >
             Join room
           </Button>
+          {joinOff ? (
+            <p className="mt-2 text-sm text-text-muted" role="status">
+              {site.maintenance
+                ? 'Rooms cannot be joined for the moment.'
+                : 'Only people who were in a room before can open it for the moment.'}
+            </p>
+          ) : null}
         </form>
       </main>
     </>

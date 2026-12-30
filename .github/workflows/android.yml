@@ -1,0 +1,84 @@
+name: Android app
+
+# Builds the app from the same code as the site. On a pull request that touches the app: a check
+# that it builds. By hand (Actions > Android app > Run workflow): the signed files for Google Play.
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: 'Version people see, such as 1.0.0'
+        required: true
+        default: '1.0.0'
+  pull_request:
+    paths:
+      - 'apps/android/**'
+      - 'apps/web/src/native*'
+      - '.github/workflows/android.yml'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: android-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    name: Build the app
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      SITE: https://promptalong.vercel.app
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: pnpm
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 21
+      - uses: gradle/actions/setup-gradle@v4
+      - run: pnpm install --frozen-lockfile
+      - name: Use the site's public settings
+        run: |
+          if curl -fsS --max-time 20 "$SITE/app-config.json" -o config.json && jq -e .VITE_SUPABASE_URL config.json >/dev/null; then
+            jq -r 'to_entries[] | "\(.key)=\(.value)"' config.json >> "$GITHUB_ENV"
+          elif [ "$GITHUB_EVENT_NAME" = workflow_dispatch ]; then
+            echo "::error::$SITE/app-config.json is missing: publish the site first."; exit 1
+          fi
+          rm -f config.json
+      - name: Web build and sync
+        run: pnpm --filter @promptalong/android run sync
+      - name: Upload key
+        if: github.event_name == 'workflow_dispatch'
+        env:
+          KEYSTORE: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+        run: |
+          if [ -z "$KEYSTORE" ] || [ -z "$PASSWORD" ]; then
+            echo "::warning::No upload key yet (docs/runbooks/android.md): the files are not signed."
+            exit 0
+          fi
+          printf '%s' "$KEYSTORE" | base64 -d > "$RUNNER_TEMP/upload.jks"
+          echo "ANDROID_KEYSTORE_FILE=$RUNNER_TEMP/upload.jks" >> "$GITHUB_ENV"
+          echo "ANDROID_KEYSTORE_PASSWORD=$PASSWORD" >> "$GITHUB_ENV"
+      - name: Build
+        working-directory: apps/android/android
+        env:
+          VERSION_CODE: ${{ github.run_number }}
+          VERSION_NAME: ${{ inputs.version || '0.0.0' }}
+        run: |
+          chmod +x gradlew
+          ./gradlew --no-daemon lintVitalRelease bundleRelease assembleRelease
+      - uses: actions/upload-artifact@v4
+        with:
+          name: promptalong-android-${{ github.run_number }}
+          path: |
+            apps/android/android/app/build/outputs/bundle/release/*.aab
+            apps/android/android/app/build/outputs/apk/release/*.apk
+          if-no-files-found: error
+      - if: always()
+        run: rm -f "$RUNNER_TEMP/upload.jks"

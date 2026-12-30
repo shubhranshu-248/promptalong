@@ -11,8 +11,10 @@ import {
   readTouchResult,
   toBase64,
   type ActionResult,
+  type AnswerNote,
   type ContactInput,
   type JoinResult,
+  type ReportInput,
   type RoomBackend,
   type RoomInfo,
   type SessionResult,
@@ -68,6 +70,22 @@ export class RelayBackend implements RoomBackend {
 
   noteSend(roomId: string): void {
     void this.call('note_send', { room: roomId });
+  }
+
+  noteAnswer(roomId: string, note: AnswerNote): void {
+    void this.call('note_answer', { room: roomId, ...note });
+  }
+
+  noteCall(roomId: string): Promise<ActionResult> {
+    return this.action('note_call', { room: roomId });
+  }
+
+  reportRoom(roomId: string, report: ReportInput): Promise<ActionResult> {
+    return this.action('report_room', { room: roomId, ...report });
+  }
+
+  reportError(error: { id: string; message: string; place: string; browser: string }): void {
+    void this.call('report_error', error);
   }
 
   leave(roomId: string, state?: Uint8Array): void {

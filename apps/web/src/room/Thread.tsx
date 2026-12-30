@@ -10,7 +10,10 @@ import type { PersonView } from './session';
 
 export interface ThreadActions {
   onRetry: (turn: TurnView) => void;
-  onChangeModel: () => void;
+  /** the host only */
+  onChangeModel?: () => void;
+  /** the answer reached the model's length limit: ask for the rest */
+  onContinue?: () => void;
   onUpdateKey: (turn: TurnView) => void;
   /** put this prompt back in the shared prompt, with its authors, to change and send again */
   onEdit?: (turn: TurnView) => void;
@@ -273,9 +276,9 @@ function Answer({
             {turn.error?.status !== undefined ? ` (${String(turn.error.status)})` : ''}.{' '}
             {turn.answer ? 'The text so far is kept.' : 'Nothing was saved from this turn.'}
           </p>
-          {turn.provider.kind === 'byok' && !mine ? (
+          {turn.provider.kind === 'byok' && !actions.onChangeModel ? (
             <p className="mt-1 text-xs text-text-muted">
-              Only {turn.senderName || 'the sender'} sees the key options.
+              Only the host can change the key or the model.
             </p>
           ) : null}
         </div>
@@ -294,8 +297,7 @@ function Answer({
       ) : null}
       {turn.status === 'interrupted' && isLast ? (
         <p className="rounded-md bg-accent-soft px-3.5 py-2.5 text-sm">
-          The answer so far is saved and Send is free again. Retry sends the same prompt with your
-          model.
+          The answer so far is saved and Send is free again. Retry sends the same prompt again.
         </p>
       ) : null}
       <div className="flex flex-wrap items-center gap-x-1 gap-y-1.5">
@@ -349,9 +351,21 @@ function Answer({
         >
           {meta}
         </p>
+        {turn.cut && isLast && turn.status === 'done' && actions.onContinue ? (
+          <button
+            type="button"
+            className="ml-auto h-8 rounded-pill border border-border-strong px-3 text-xs font-semibold"
+            onClick={actions.onContinue}
+            data-testid="continue-answer"
+          >
+            Continue the answer
+          </button>
+        ) : null}
         {turn.status === 'failed' ? (
           <span className="ml-auto flex gap-2">
-            {mine && turn.error?.code === 'auth' && turn.provider.kind === 'byok' ? (
+            {actions.onChangeModel &&
+            turn.error?.code === 'auth' &&
+            turn.provider.kind === 'byok' ? (
               <button
                 type="button"
                 className="h-8 rounded-pill bg-primary-btn-bg px-3 text-xs font-semibold text-primary-btn-text"
@@ -362,13 +376,15 @@ function Answer({
                 Update key
               </button>
             ) : null}
-            <button
-              type="button"
-              className="h-8 rounded-pill border border-border-strong px-3 text-xs font-semibold"
-              onClick={actions.onChangeModel}
-            >
-              Change model
-            </button>
+            {actions.onChangeModel ? (
+              <button
+                type="button"
+                className="h-8 rounded-pill border border-border-strong px-3 text-xs font-semibold"
+                onClick={actions.onChangeModel}
+              >
+                Change model
+              </button>
+            ) : null}
           </span>
         ) : null}
       </div>
@@ -448,7 +464,12 @@ export function Thread({
         return (
           <section
             key={turn.id}
-            className="flex flex-col gap-5"
+            // turns far above are not laid out until someone scrolls to them
+            className={cx(
+              'flex flex-col gap-5',
+              i < groups.length - 4 &&
+                '[contain-intrinsic-size:auto_480px] [content-visibility:auto]',
+            )}
             aria-label={`Turn ${String(i + 1)}`}
             data-turn={turn.id}
           >

@@ -1,13 +1,18 @@
 import type { BudgetView } from '@promptalong/core';
 import { modelLabel, type RoomModelChoice } from '@promptalong/providers';
 import { cx } from '@promptalong/ui';
-import { useState, type ReactNode } from 'react';
+import { Suspense, lazy, useState, type ReactNode } from 'react';
 import { AuthorStyles } from './AuthorText';
 import { authorName, type Roster } from './authors';
-import { ArrowUpIcon, ChevronDownIcon, PaperclipIcon, StopIcon } from './icons';
-import { PromptEditor } from './PromptEditor';
+import { DictateButton } from '../voice/DictateButton';
+import { ArrowUpIcon, ChevronDownIcon, PaperclipIcon, PhoneIcon, StopIcon } from './icons';
 import type { PersonView } from './session';
 import type { SessionConn } from './session-conn';
+
+// the editor is the largest part of a room: it loads when a prompt is on screen (General has none)
+const PromptEditor = lazy(() =>
+  import('./PromptEditor').then((m) => ({ default: m.PromptEditor })),
+);
 
 const compact = new Intl.NumberFormat('en-US', { notation: 'compact', maximumFractionDigits: 1 });
 const full = (n: number) => n.toLocaleString('en-US');
@@ -40,7 +45,7 @@ function ToolButton({
     <button
       type="button"
       className={cx(
-        'inline-flex h-9 items-center gap-1.5 rounded-pill px-3 text-[13px] font-medium text-text-muted transition-colors hover:bg-surface-2 hover:text-text disabled:opacity-50',
+        'inline-flex h-9 items-center gap-1.5 rounded-pill px-3 text-[13px] font-medium text-text-muted transition-colors hover:bg-surface-2 hover:text-text disabled:hover:bg-transparent disabled:hover:text-text-muted',
         className,
       )}
       {...rest}
@@ -75,10 +80,16 @@ export interface ComposerProps {
   /** extra line under the composer (model notice) */
   below?: ReactNode;
   placeholder: string;
+  /** starts or joins this session's voice call (null = not here, or already in one) */
+  onCall: (() => void) | null;
+  inCall: boolean;
+  onDictated: (text: string) => void;
+  onDictateBusy: () => void;
   onSend: () => void;
   onStop: (turnId: string) => void;
   onContext: () => void;
-  onModel: () => void;
+  /** null = only the host picks the model */
+  onModel: (() => void) | null;
 }
 
 export function Composer(p: ComposerProps) {
@@ -130,7 +141,15 @@ export function Composer(p: ComposerProps) {
               }
             }}
           >
-            <PromptEditor key={p.session.id} session={p.session} placeholder={p.placeholder} />
+            <Suspense
+              fallback={
+                <div className="pa-editor text-text-muted" role="status">
+                  Loading the shared prompt…
+                </div>
+              }
+            >
+              <PromptEditor key={p.session.id} session={p.session} placeholder={p.placeholder} />
+            </Suspense>
           </div>
         ) : (
           // Starting the editor before the first sync would add a second empty paragraph.
@@ -152,19 +171,31 @@ export function Composer(p: ComposerProps) {
             ) : null}
           </ToolButton>
           <ToolButton
-            onClick={p.onModel}
-            aria-label={`Model: ${modelLabel(p.model)}. Change model`}
+            onClick={p.onModel ?? undefined}
+            disabled={p.onModel === null}
+            title={p.onModel === null ? 'The host picks the model' : undefined}
+            aria-label={`Model: ${modelLabel(p.model)}${p.onModel ? '. Change model' : ''}`}
             data-testid="model-button"
             className="min-w-0"
           >
             <span className="truncate max-md:hidden">{modelLabel(p.model)}</span>
             <span className="truncate md:hidden">{modelLabel(p.model, true)}</span>
-            <ChevronDownIcon />
+            {p.onModel ? <ChevronDownIcon /> : null}
           </ToolButton>
+          {p.onCall ? (
+            <ToolButton
+              onClick={p.onCall}
+              data-testid="voice-button"
+              title="Talk with everyone here"
+            >
+              <PhoneIcon />
+              <span className="max-md:sr-only">Voice</span>
+            </ToolButton>
+          ) : null}
           <span className="flex-1" />
           <span
             className={cx(
-              'px-1.5 text-xs whitespace-nowrap tabular-nums',
+              'max-[420px]:hidden px-1.5 text-xs whitespace-nowrap tabular-nums',
               over ? 'font-semibold text-danger' : 'text-text-muted',
             )}
             title={`${p.exact ? '' : 'About '}${full(p.budget.used)} of ${full(p.budget.limit)} tokens (the model's window minus ${full(p.budget.reserve)} kept for the answer)`}
@@ -173,6 +204,15 @@ export function Composer(p: ComposerProps) {
             {p.exact ? '' : '~'}
             {compact.format(p.budget.used)} / {compact.format(p.budget.limit)}
           </span>
+          {p.ready ? (
+            <DictateButton
+              inCall={p.inCall}
+              target="the shared prompt, in your colour"
+              onInsert={p.onDictated}
+              onBusy={p.onDictateBusy}
+              className="size-9"
+            />
+          ) : null}
           {streaming ? (
             <button
               type="button"

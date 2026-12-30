@@ -11,8 +11,10 @@ import {
   readTouchResult,
   toBase64,
   type ActionResult,
+  type AnswerNote,
   type ContactInput,
   type JoinResult,
+  type ReportInput,
   type RoomBackend,
   type RoomInfo,
   type SessionResult,
@@ -67,6 +69,12 @@ export class SupabaseBackend implements RoomBackend {
       return uid;
     });
     return this.signIn;
+  }
+
+  async accessToken(): Promise<string | null> {
+    if ((await this.uid()) === null) return null;
+    const { data } = await (await this.getClient()).auth.getSession();
+    return data.session?.access_token ?? null;
   }
 
   async createRoom(input: {
@@ -135,6 +143,41 @@ export class SupabaseBackend implements RoomBackend {
 
   noteSend(roomId: string): void {
     void this.rpc('note_send', { p_room: roomId });
+  }
+
+  noteAnswer(roomId: string, note: AnswerNote): void {
+    void this.rpc('note_answer', {
+      p_room: roomId,
+      p_provider: note.provider,
+      p_model: note.model,
+      p_ok: note.ok,
+      p_input: Math.round(note.input),
+      p_output: Math.round(note.output),
+      p_first_ms: note.firstMs === null ? null : Math.round(note.firstMs),
+      p_total_ms: Math.round(note.totalMs),
+    });
+  }
+
+  noteCall(roomId: string): Promise<ActionResult> {
+    return this.action('note_call', { p_room: roomId });
+  }
+
+  reportRoom(roomId: string, report: ReportInput): Promise<ActionResult> {
+    return this.action('report_room', {
+      p_room: roomId,
+      p_category: report.category,
+      p_message: report.message,
+      p_person: report.person ?? null,
+    });
+  }
+
+  reportError(error: { id: string; message: string; place: string; browser: string }): void {
+    void this.rpc('report_error', {
+      p_id: error.id,
+      p_message: error.message,
+      p_place: error.place,
+      p_browser: error.browser,
+    });
   }
 
   endRoom(roomId: string): Promise<ActionResult> {

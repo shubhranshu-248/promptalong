@@ -144,3 +144,22 @@ export const SmileIcon = () => (
     <path d="M8.5 14.5a4.5 4.5 0 0 0 7 0M9.5 9.5h.01M14.5 9.5h.01" />
   </Icon>
 );
+
+export const MicIcon = () => (
+  <Icon>
+    <rect x="9" y="3" width="6" height="11" rx="3" />
+    <path d="M5.5 11.5a6.5 6.5 0 0 0 13 0M12 18v3" />
+  </Icon>
+);
+
+export const MicOffIcon = () => (
+  <Icon>
+    <path d="M9 9v2a3 3 0 0 0 4.5 2.6M15 10V6a3 3 0 0 0-5.7-1.3M5.5 11.5A6.5 6.5 0 0 0 16 16.600M18.5 11.500a6.4 6.4 0 0 1-.6 2.700M12 18v3M4 4l16 16" />
+  </Icon>
+);
+
+export const PhoneIcon = () => (
+  <Icon>
+    <path d="M6.5 3.500h2.700l1.5 4-2 1.600a11.5 11.5 0 0 0 5.7 5.700l1.6-2 4 1.500v2.700a2.5 2.5 0 0 1-2.7 2.500A15.7 15.7 0 0 1 4 6.200a2.5 2.5 0 0 1 2.5-2.700z" />
+  </Icon>
+);

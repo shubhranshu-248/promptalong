@@ -16,7 +16,6 @@ import {
 } from '@promptalong/core';
 import {
   DEFAULT_MODEL,
-  findEndpoint,
   modelLabel,
   type ProviderKind,
   type RoomModelChoice,
@@ -37,8 +36,11 @@ import * as Y from 'yjs';
 import { ContextPanel, type PanelTab } from '../context/ContextPanel';
 import { useContextBudget } from '../context/useContextBudget';
 import { matchesMedia, useMedia } from '../context/useMedia';
+import { siteOrigin } from '../native';
 import { useKeyStore } from '../keys/useKeyStore';
 import { AddKeyDialog, ModelDialog } from '../models/ModelDialog';
+import { hasKeyFor } from '../models/readiness';
+import { warmModel } from '../models/warm';
 import { isWebLlmReady } from '../models/webllm-state';
 import { realtimeConfig } from '../realtime';
 import { ThemeToggle } from '../components/ThemeToggle';
@@ -48,9 +50,14 @@ import {
   setThemePreference,
   type ThemePreference,
 } from '../theme';
+import { CallBar } from '../voice/CallBar';
+import { callsSupported, useVoice } from '../voice/useVoice';
 import { RoomBlocked } from './access';
 import { ChatView } from './ChatView';
 import { Composer } from './Composer';
+import { ReportDialog } from './ReportDialog';
+import { useSiteConfig } from '../site/config';
+import { SiteBanner } from '../components/SiteBanner';
 import { DialogShell, RenameDialog, ShareDialog } from './dialogs';
 import { CheckIcon, LinkIcon, MoreIcon, SidebarIcon } from './icons';
 import { saveDisplayName } from './identity';
@@ -66,6 +73,9 @@ import { Avatar, Sidebar } from './Sidebar';
 import { STARTERS } from './starters';
 import { Thread } from './Thread';
 import { useRoomSnapshot, useSessionSnapshot } from './useRoomSession';
+
+/** what "Continue" sends after an answer that reached the model's length limit */
+const CONTINUE_PROMPT = 'Continue exactly where you stopped.';
 
 /** Export is rarely opened: its code is loaded when it is. */
 const ExportDialog = lazy(() => import('../export/ExportDialog'));
@@ -129,6 +139,7 @@ function RoomMenu({
   onRename,
   onLeave,
   onExport,
+  onReport,
   showAuthors,
   onShowAuthors,
   lock,
@@ -140,6 +151,8 @@ function RoomMenu({
   onRename: () => void;
   onLeave: () => void;
   onExport: () => void;
+  /** (rooms on a server) */
+  onReport?: (() => void) | undefined;
   showAuthors: boolean;
   onShowAuthors: (show: boolean) => void;
   /** host of a room with a server: lock or unlock */
@@ -219,6 +232,11 @@ function RoomMenu({
             ))}
           </Menu.RadioGroup>
           <Menu.Separator className="mx-1 my-1.5 h-px bg-border" />
+          {onReport ? (
+            <Menu.Item className={menuItem} onSelect={onReport} data-testid="menu-report">
+              Report a problem…
+            </Menu.Item>
+          ) : null}
           <Menu.Item className={cx(menuItem, 'text-danger')} onSelect={onLeave}>
             Leave room
           </Menu.Item>
@@ -311,44 +329,59 @@ export function RoomFull({ name }: { name: string | null }) {
   );
 }
 
-/** The room's model runs on someone's key or computer: say who can press Send with it. */
+/** One key for the room: the host's. Says so to everyone else, and to a host who has no key yet. */
 function ModelNotice({
   model,
-  people,
+  host,
+  iAmHost,
   needsKey,
   onChange,
 }: {
   model: RoomModelChoice;
-  people: PersonView[];
+  host: PersonView | undefined;
+  iAmHost: boolean;
   needsKey: boolean;
   onChange: () => void;
 }) {
-  if (model.kind === 'mock') return null;
-  const setter = people.find((p) => p.pid === model.setBy);
-  const owner = setter && !setter.me ? setter.name : null;
-  let text: string;
-  if (model.kind === 'byok') {
-    const label = findEndpoint(model.endpoint)?.label ?? 'the provider';
-    if (!needsKey) return null;
-    text = owner
-      ? `This model uses ${owner}'s key, so only ${owner} can send with it. Add your own ${label} key, or pick another model.`
-      : `Add your own ${label} key to send, or pick a model you can use.`;
-  } else {
-    if (!owner) return null;
-    text = `This model runs on ${owner}'s ${model.kind === 'webllm' ? 'browser' : 'computer'}. To send yourself, start ${model.kind === 'webllm' ? 'the in-browser model' : 'Ollama'} too, or ask ${owner}.`;
-  }
+  if (iAmHost && !needsKey) return null;
   return (
     <div
       className="mt-2 flex flex-wrap items-center justify-center gap-x-3 gap-y-1 px-2 text-xs text-text-muted"
       data-testid="model-notice"
     >
-      {setter ? <Avatar person={setter} size={18} /> : null}
-      <span>{text}</span>
-      <button type="button" className="font-semibold text-accent underline" onClick={onChange}>
-        Change model
-      </button>
+      {iAmHost ? (
+        <>
+          <span>
+            Add your {modelLabel(model).split(' · ')[0]} key: it answers for the whole room.
+          </span>
+          <button type="button" className="font-semibold text-accent underline" onClick={onChange}>
+            Add key
+          </button>
+        </>
+      ) : host ? (
+        <>
+          <Avatar person={host} size={18} />
+          <span>Answers run on {host.name}&apos;s model. You need no key.</span>
+        </>
+      ) : null}
     </div>
   );
+}
+
+/** Why a Send did not start, in words. */
+function sendProblem(reason: string, holder?: string): string {
+  switch (reason) {
+    case 'busy':
+      return `${holder ?? 'Someone else'} pressed Send first.`;
+    case 'empty':
+      return 'The prompt is empty.';
+    case 'not-allowed':
+      return 'Only the host can press Send in this room.';
+    case 'no-model':
+      return 'The host has not started the model yet. Ask them to add their key or pick a model.';
+    default:
+      return "The host's browser did not answer. They may have lost connection; try again in a moment.";
+  }
 }
 
 function EmptyRoom({
@@ -369,7 +402,9 @@ function EmptyRoom({
   onStarter: (text: string) => void;
 }) {
   const [copied, setCopied] = useState(false);
-  const link = code ? `${window.location.origin}/r/${code}` : '';
+  const link = code ? `${siteOrigin()}/r/${code}` : '';
+  const { promptIdeas } = useSiteConfig();
+  const ideas = promptIdeas.length > 0 ? promptIdeas : STARTERS;
   return (
     <div className="mx-auto flex w-full max-w-[640px] flex-col items-center pt-[10vh] text-center max-md:pt-[6vh]">
       <h2 className="text-[30px] font-semibold tracking-[-0.03em] max-md:text-[24px]">
@@ -389,7 +424,7 @@ function EmptyRoom({
           className="mt-8 grid w-full grid-cols-1 gap-2.5 md:grid-cols-3"
           aria-label="Prompt ideas"
         >
-          {STARTERS.map((text) => (
+          {ideas.map((text) => (
             <li key={text}>
               <button
                 type="button"
@@ -472,6 +507,8 @@ function RoomWorkspace({
   openShare: boolean;
 }) {
   const ss = useSessionSnapshot(session, conn);
+  const site = useSiteConfig();
+  const [reportOpen, setReportOpen] = useState(false);
   const navigate = useNavigate();
   const [params] = useSearchParams();
   const [shareOpen, setShareOpen] = useState(openShare);
@@ -521,6 +558,11 @@ function RoomWorkspace({
       clearTimeout(timer);
     };
   }, [accessNotice]);
+  const voiceOn = site.allowVoice && snap.managed && callsSupported();
+  const voice = useVoice(session, snap, conn, voiceOn, setAccessNotice);
+  const dictateBusy = () => {
+    setAccessNotice('Your phone’s microphone is in use by the call. Leave the call to speak text.');
+  };
   const wideScreen = useMedia('(min-width: 1100px)');
   const xl = useMedia('(min-width: 1280px)');
   const [sidebarOpen, setSidebarOpen] = useState(() => matchesMedia('(min-width: 1100px)'));
@@ -539,7 +581,7 @@ function RoomWorkspace({
   const [addKeyOpen, setAddKeyOpen] = useState(false);
   const [pendingRetry, setPendingRetry] = useState<Retry | undefined>(undefined);
   const [notice, setNotice] = useState<string | null>(null);
-  const keys = useKeyStore();
+  useKeyStore(); // (draws again when a key is added or removed)
   const context = useContextBudget(session, snap, conn, ss);
   const tokensFor = useRef(context.tokensFor);
   useEffect(() => {
@@ -605,39 +647,43 @@ function RoomWorkspace({
   const lockedByOther = ss.lock !== null && ss.lock.session !== conn.sync.id;
   const sendingMine = ss.lock !== null && ss.lock.session === conn.sync.id;
   const model = ss.model;
-  const needsKey = model.kind === 'byok' && !keys.has(model.endpoint ?? '');
+  useEffect(() => {
+    if (iAmHost) warmModel(model);
+  }, [iAmHost, model]);
+  const needsKey = iAmHost && model.kind === 'byok' && !hasKeyFor(model);
   const blocked: string | null = !online
     ? 'Send works again when you are back online.'
     : hostOnly && !iAmHost
       ? `Only ${host?.name ?? 'the host'} (host) can press Send in this room.`
-      : lockedByOther
-        ? `Send is free again when ${ss.lock?.name ?? 'their'}'s answer ends.`
-        : context.budget.over > 0
-          ? `Too long for this model: remove about ${context.budget.over.toLocaleString('en-US')} tokens (see Context).`
-          : null;
+      : !iAmHost && !host
+        ? 'The host is away, and answers run on their model. Send works again when they are back.'
+        : lockedByOther
+          ? `Send is free again when ${ss.lock?.name ?? 'their'}'s answer ends.`
+          : context.budget.over > 0
+            ? `Too long for this model: remove about ${context.budget.over.toLocaleString('en-US')} tokens (see Context).`
+            : null;
 
   const send = useCallback(
     (retryText?: Retry) => {
       const choice = conn.getSnapshot().model;
-      if (choice.kind === 'byok' && !keys.has(choice.endpoint ?? '')) {
+      if (iAmHost && choice.kind === 'byok' && !hasKeyFor(choice)) {
         setPendingRetry(retryText);
         setAddKeyOpen(true);
         return;
       }
-      if (choice.kind === 'webllm' && !isWebLlmReady(choice.model)) {
+      if (iAmHost && choice.kind === 'webllm' && !isWebLlmReady(choice.model)) {
         setNotice('Start the in-browser model first - it downloads once, then answers at once.');
         openModel('webllm');
         return;
       }
       setNotice(null);
-      void sendPrompt(conn, retryText, (text) => tokensFor.current(text)).then((r) => {
-        if (r.ok) return;
-        if (r.reason === 'lost' || r.reason === 'busy') {
-          setNotice(`${r.holder?.name ?? 'Someone else'} pressed Send first.`);
-        }
-      });
+      void session
+        .send(conn, retryText, (text) => tokensFor.current(text))
+        .then((r) => {
+          if (!r.ok) setNotice(sendProblem(r.reason, r.holder));
+        });
     },
-    [conn, keys, openModel],
+    [session, conn, iAmHost, openModel],
   );
 
   const title = snap.settings?.name ?? formatRoomCode(session.code);
@@ -872,6 +918,13 @@ function RoomWorkspace({
               setExportUsed(true);
               setExportOpen(true);
             }}
+            onReport={
+              snap.managed
+                ? () => {
+                    setReportOpen(true);
+                  }
+                : undefined
+            }
             showAuthors={showAuthors}
             onShowAuthors={setShowAuthors}
             lock={canManage ? { locked: snap.locked, toggle: toggleLock } : undefined}
@@ -902,19 +955,19 @@ function RoomWorkspace({
             <span>
               <b>
                 {closed.reason === 'idle'
-                  ? 'This room closed after 5 days without use.'
+                  ? `This room closed after ${String(site.idleDays)} days without use.`
                   : `This room was ended on ${new Date(closed.at).toLocaleDateString()}.`}
               </b>{' '}
               It is read-only. Export what you want to keep before{' '}
-              {new Date(closed.at + 30 * 24 * 3600 * 1000).toLocaleDateString()}, when it is
-              deleted.
+              {new Date(closed.at + site.keepDays * 24 * 3600 * 1000).toLocaleDateString()}, when it
+              is deleted.
             </span>
           </Notice>
         ) : snap.quietDays !== null && !quietSeen ? (
           <Notice tone="warn" testId="quiet-banner">
             <span>
-              Nobody used this room for {snap.quietDays} days. Rooms close after 5 days without use;
-              being here keeps it open.
+              Nobody used this room for {snap.quietDays} days. Rooms close after {site.idleDays}{' '}
+              days without use; being here keeps it open.
             </span>
             <button
               type="button"
@@ -942,6 +995,14 @@ function RoomWorkspace({
           </Notice>
         ) : null}
 
+        <CallBar
+          voice={voice}
+          snap={snap}
+          sessionId={conn.id}
+          isHost={iAmHost}
+          allowed={voiceOn && !isChat && closed === null}
+        />
+
         <div className="flex min-h-0 flex-1">
           <main
             className="flex min-h-0 min-w-0 flex-1 flex-col overflow-y-auto"
@@ -950,6 +1011,8 @@ function RoomWorkspace({
           >
             {isChat ? (
               <ChatView
+                inCall={voice.call !== null}
+                onDictateBusy={dictateBusy}
                 conn={conn}
                 messages={ss.messages}
                 people={Object.entries(snap.roster).map(([pid, r]) => ({
@@ -989,8 +1052,15 @@ function RoomWorkspace({
                         onRetry: (turn: TurnView) => {
                           send({ text: turn.prompt.text, spans: turn.prompt.spans });
                         },
-                        onChangeModel: () => {
-                          openModel();
+                        ...(iAmHost && closed === null
+                          ? {
+                              onChangeModel: () => {
+                                openModel();
+                              },
+                            }
+                          : {}),
+                        onContinue: () => {
+                          send({ text: CONTINUE_PROMPT, spans: [] });
                         },
                         onUpdateKey: (turn: TurnView) => {
                           openModel(turn.provider.kind === 'byok' ? 'byok' : undefined);
@@ -1002,15 +1072,23 @@ function RoomWorkspace({
                             );
                           }
                         },
-                        onCompare: (turn: TurnView) => {
-                          // a long draft does not matter here: the comparison sends an earlier prompt
-                          const why = blocked?.startsWith('Too long') ? null : blocked;
-                          if (why) {
-                            setNotice(why);
-                            return;
-                          }
-                          setComparing(turn);
-                        },
+                        ...(iAmHost
+                          ? {
+                              onCompare: (turn: TurnView) => {
+                                // a long draft does not matter here: the comparison sends an earlier prompt
+                                const why = sendingMine
+                                  ? 'Compare again when the answer has ended.'
+                                  : blocked?.startsWith('Too long')
+                                    ? null
+                                    : blocked;
+                                if (why) {
+                                  setNotice(why);
+                                  return;
+                                }
+                                setComparing(turn);
+                              },
+                            }
+                          : {}),
                         isPinned: (turn: TurnView) => pinOf(session.doc, conn.id, turn.id) !== null,
                         onPin: (turn: TurnView) => {
                           const existing = pinOf(session.doc, conn.id, turn.id);
@@ -1099,14 +1177,25 @@ function RoomWorkspace({
                           ) : null}
                           <ModelNotice
                             model={model}
-                            people={snap.people}
+                            host={host}
+                            iAmHost={iAmHost}
                             needsKey={needsKey}
                             onChange={() => {
-                              openModel();
+                              openModel('byok');
                             }}
                           />
                         </>
                       }
+                      onCall={
+                        voiceOn && voice.call === null && voice.here.length === 0
+                          ? voice.join
+                          : null
+                      }
+                      inCall={voice.call !== null}
+                      onDictated={(text) => {
+                        addToPrompt(conn, text, me.pid);
+                      }}
+                      onDictateBusy={dictateBusy}
                       onSend={() => {
                         send();
                       }}
@@ -1117,9 +1206,13 @@ function RoomWorkspace({
                         setCtxTab('context');
                         setCtxOpen((o) => !o);
                       }}
-                      onModel={() => {
-                        openModel();
-                      }}
+                      onModel={
+                        iAmHost
+                          ? () => {
+                              openModel();
+                            }
+                          : null
+                      }
                     />
                   )}
                 </div>
@@ -1129,6 +1222,7 @@ function RoomWorkspace({
 
           <aside
             aria-label="Context"
+            data-drawer={ctxOpen ? 'open' : undefined}
             className={cx(
               'z-[45] min-h-0 w-[400px] flex-none flex-col border-l border-border bg-surface',
               'max-xl:fixed max-xl:inset-y-0 max-xl:right-0 max-xl:shadow-lg max-md:w-full',
@@ -1152,6 +1246,17 @@ function RoomWorkspace({
         </div>
       </div>
 
+      <SiteBanner />
+      {snap.managed ? (
+        <ReportDialog
+          open={reportOpen}
+          onOpenChange={setReportOpen}
+          people={Object.entries(snap.roster)
+            .filter(([pid]) => pid !== me.pid)
+            .map(([pid, r]) => ({ pid, name: r.name }))}
+          onReport={(report) => session.report(report)}
+        />
+      ) : null}
       <ShareDialog
         open={shareOpen}
         onOpenChange={setShareOpen}
@@ -1162,7 +1267,6 @@ function RoomWorkspace({
         open={modelOpen}
         onOpenChange={setModelOpen}
         current={model}
-        myName={me.name}
         {...(modelFocus ? { focus: modelFocus } : {})}
         onUse={(choice: RoomModelChoice) => {
           setRoomModel(conn.doc, { ...choice, setBy: me.pid });
@@ -1177,7 +1281,6 @@ function RoomWorkspace({
           if (!o) setComparing(null);
         }}
         current={model}
-        myName={me.name}
         title="Compare with another model"
         action="Send to this model"
         description="The same prompt, with the same context and history, goes to the model you pick. Both answers show side by side; the session's model does not change."
@@ -1206,9 +1309,8 @@ function RoomWorkspace({
         open={addKeyOpen}
         onOpenChange={setAddKeyOpen}
         choice={model}
-        myName={me.name}
         onSaved={() => {
-          void sendPrompt(conn, pendingRetry, (text) => tokensFor.current(text));
+          void session.send(conn, pendingRetry, (text) => tokensFor.current(text));
         }}
         onUseDefault={() => {
           setRoomModel(conn.doc, { ...DEFAULT_MODEL, setBy: me.pid });

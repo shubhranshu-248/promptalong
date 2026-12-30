@@ -311,6 +311,22 @@ export class MemoryBackend implements RoomBackend {
     this.world.sends += 1;
   }
 
+  noteAnswer(): void {
+    // the numbers are the database's business
+  }
+
+  noteCall(): Promise<ActionResult> {
+    return Promise.resolve(this.world.online ? { ok: true } : { ok: false, reason: 'offline' });
+  }
+
+  reportRoom(): Promise<ActionResult> {
+    return Promise.resolve(this.world.online ? { ok: true } : { ok: false, reason: 'offline' });
+  }
+
+  reportError(): void {
+    // nothing to do
+  }
+
   endRoom(roomId: string): Promise<ActionResult> {
     return this.asHost(roomId, (room) => {
       if (room.info.closedAt === null) {

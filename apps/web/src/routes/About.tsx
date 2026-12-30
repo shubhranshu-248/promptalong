@@ -2,7 +2,8 @@ import { buttonClass, Card, Chip } from '@promptalong/ui';
 import { Link } from 'react-router';
 import { SiteFooter } from '../components/SiteFooter';
 import { SiteNav } from '../components/SiteNav';
-import { REPO_URL } from '../site';
+import { useSiteConfig } from '../site/config';
+import { LegalMarkdown } from '../site/LegalMarkdown';
 import { PUBLIC_PAGES } from '../site/pages';
 import { usePageMeta } from '../site/usePageMeta';
 
@@ -23,7 +24,11 @@ const HIGHLIGHTS = [
   },
   {
     title: 'Any model',
-    body: 'A free model that runs in your browser, your own API key, or Ollama on your laptop. Long prompts and files are fine: up to 1 MB per context item.',
+    body: 'An API key of any provider, added once by the host for the whole room, a free model that runs in the browser, or Ollama on your laptop. Long prompts and files are fine: up to 1 MB per context item.',
+  },
+  {
+    title: 'Voice',
+    body: 'A call for up to 5 people in every session, never recorded. Speak a prompt instead of typing it. The host can have a call written down, with everyone told.',
   },
   {
     title: 'A chat for the plan',
@@ -34,6 +39,23 @@ const HIGHLIGHTS = [
 /** /about: what PromptAlong is, its features, privacy, and who built it. */
 export function About() {
   usePageMeta(PUBLIC_PAGES.about);
+  // the admin panel can replace the page's text
+  const custom = useSiteConfig().about.trim();
+  if (custom) {
+    return (
+      <>
+        <SiteNav />
+        <main className="mx-auto max-w-[720px] px-4 pt-6 pb-12 md:px-8 md:pt-8">
+          <Chip tone="accent">About</Chip>
+          <h1 className="mt-3.5 mb-5 text-[32px] font-bold md:text-[44px]">
+            One prompt, many hands.
+          </h1>
+          <LegalMarkdown text={custom} />
+        </main>
+        <SiteFooter />
+      </>
+    );
+  }
   return (
     <>
       <SiteNav />
@@ -81,13 +103,15 @@ export function About() {
         </h2>
         <ul className="mt-2.5 list-disc space-y-1.5 pl-[18px] text-sm">
           <li>
-            A model key you add is kept only in your browser. It never goes to the room, to our
-            server or into an export.
+            A model key you add is kept only in your browser, never in the room or an export. Some
+            providers do not accept calls from web pages: those pass through our forwarder, which
+            stores nothing.
           </li>
           <li>
             Prompts, answers and context live in the room you share. A room closes after 5 days
             without use and is deleted 30 days later.
           </li>
+          <li>Nobody at PromptAlong can open a room: the admin panel shows numbers only.</li>
           <li>No accounts, no ads, no tracking scripts, no third-party fonts.</li>
         </ul>
         <p className="mt-3 text-sm text-text-muted">
@@ -112,19 +136,7 @@ export function About() {
 
         <h2 className="mt-10 text-xl font-bold">Built with</h2>
         <p className="mt-2.5 text-sm text-text-muted">
-          React, TypeScript, Yjs, TipTap, Supabase and Vercel. Source code on{' '}
-          <a href={REPO_URL} className="text-accent underline">
-            GitHub
-          </a>{' '}
-          under the MIT licence. Read the{' '}
-          <a href={`${REPO_URL}/blob/main/docs/case-study.md`} className="text-accent underline">
-            case study
-          </a>{' '}
-          and{' '}
-          <a href={`${REPO_URL}/blob/main/docs/architecture.md`} className="text-accent underline">
-            architecture
-          </a>{' '}
-          docs for details on how it works.
+          React, TypeScript, Yjs, TipTap, Supabase and Vercel.
         </p>
 
         <h2 className="mt-10 text-xl font-bold">Team</h2>

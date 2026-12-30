@@ -1,0 +1,14 @@
+{
+  "appId": "com.duscommitlabs.promptalong",
+  "appName": "PromptAlong",
+  "webDir": "www",
+  "backgroundColor": "#F4F5F7",
+  "android": {
+    "allowMixedContent": false,
+    "webContentsDebuggingEnabled": false
+  },
+  "server": { "androidScheme": "https", "hostname": "localhost" },
+  "plugins": {
+    "SystemBars": { "insetsHandling": "native", "style": "DEFAULT" }
+  }
+}

@@ -3,13 +3,16 @@ import { StrictMode } from 'react';
 import { createRoot, hydrateRoot } from 'react-dom/client';
 import { createBrowserRouter, matchRoutes, type HydrationState } from 'react-router';
 import { RouterProvider } from 'react-router/dom';
+import { isNativeApp } from './native';
 import { routes } from './router';
+import { watchErrors } from './site/errors';
 import { applyThemePreference } from './theme';
 import './styles/app.css';
 
 // test builds only: the scripted test model (removed from the site's own build)
 if (__TEST_MODEL__) allowTestModel(true);
 applyThemePreference();
+watchErrors();
 // "Same as device": follow the device when its setting changes
 window.matchMedia('(prefers-color-scheme: dark)').addEventListener('change', () => {
   applyThemePreference();
@@ -26,6 +29,8 @@ if (!root) throw new Error('Missing #root element');
 interface PageData {
   path: string;
   hydration: HydrationState;
+  /** the site's settings when the page was built */
+  config?: unknown;
 }
 
 function pageData(): PageData | null {
@@ -39,8 +44,23 @@ function pageData(): PageData | null {
   }
 }
 
+const start = (hydrationData?: HydrationState) => {
+  const router = createBrowserRouter(routes, hydrationData ? { hydrationData } : {});
+  if (isNativeApp()) {
+    void import('./native-app').then(({ startNativeApp }) => {
+      startNativeApp(router);
+    });
+  }
+  return (
+    <StrictMode>
+      <RouterProvider router={router} />
+    </StrictMode>
+  );
+};
+
 const data = root.hasChildNodes() ? pageData() : null;
 if (data) {
+  globalThis.__PA_CONFIG__ = data.config;
   // the page's own code must be loaded before the app takes over its HTML
   await Promise.all(
     (matchRoutes(routes, window.location) ?? []).map(async ({ route }) => {
@@ -49,17 +69,8 @@ if (data) {
       Object.assign(route, { ...loaded, lazy: undefined });
     }),
   );
-  hydrateRoot(
-    root,
-    <StrictMode>
-      <RouterProvider router={createBrowserRouter(routes, { hydrationData: data.hydration })} />
-    </StrictMode>,
-  );
+  hydrateRoot(root, start(data.hydration));
 } else {
   root.replaceChildren();
-  createRoot(root).render(
-    <StrictMode>
-      <RouterProvider router={createBrowserRouter(routes)} />
-    </StrictMode>,
-  );
+  createRoot(root).render(start());
 }

@@ -3,11 +3,14 @@ import {
   MockProvider,
   OllamaProvider,
   WebLlmProvider,
+  keyIdFor,
   type Provider,
   type RoomModelChoice,
 } from '@promptalong/providers';
 import { setEngineCounter } from '../context/tokens';
 import { keyStore } from '../keys/key-store';
+import { needsNoKey } from './local-endpoint';
+import { relay } from './relay';
 import { webLlmLoader } from './webllm-loader';
 
 /**
@@ -31,7 +34,14 @@ export function providerFor(choice: RoomModelChoice): Provider {
       return webLlmProvider;
     case 'byok': {
       const endpoint = choice.endpoint ?? '';
-      return new ByokProvider({ endpoint, getKey: () => keyStore.get(endpoint) });
+      return new ByokProvider({
+        endpoint,
+        ...(choice.baseUrl ? { baseUrl: choice.baseUrl } : {}),
+        ...(choice.protocol ? { protocol: choice.protocol } : {}),
+        getKey: async () =>
+          (await keyStore.get(keyIdFor(choice))) ?? (needsNoKey(choice) ? '' : null),
+        relay: relay(),
+      });
     }
   }
 }

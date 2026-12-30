@@ -31,12 +31,14 @@ private sessions, hand the room over, lock it and end it.
 
 1. **Shared prompt, shared stream** - multi-cursor editing of one prompt (CRDT), one Send, one
    token stream that every participant sees live.
-2. **Prompt provenance** - every part of the prompt keeps its author; branch, fork, compare and
-   merge the conversation like code.
+2. **Prompt provenance** - every part of the prompt keeps its author, also after it was sent; compare
+   the answers of two models side by side.
 3. **Context transparency** - everyone attaches their own context, and a panel shows exactly
    what the model will receive, byte for byte, with a live token budget.
-4. **Any model, zero cost** - a free model running in your browser (WebGPU), your own key (kept
-   in your browser), or one running on your laptop (Ollama).
+4. **Any model, one key** - the host adds a key of any provider (it stays in their browser) and the
+   whole room uses it; or a free model in the browser (WebGPU), or one on a laptop (Ollama).
+5. **Voice** - a call for up to 5 people in every session, prompts you can speak, and a transcript
+   when the host wants one.
 
 ### Two people, one room
 
@@ -45,19 +47,17 @@ private sessions, hand the room over, lock it and end it.
 Two separate browsers in one room: each sees the other's caret and name, both type at the same
 time, and the text is coloured by who wrote it. One Send, and the same answer streams in on both.
 
-### What the model sees, and where the conversation went
+### What the model sees
 
-![The Payload tab shows the exact request body with its SHA-256; the Tree tab shows the turns, a branch and its merge actions](docs/media/context-and-tree.gif)
-
-The **Payload** tab is the exact string Send will post (same function, same bytes, same hash).
-The **Tree** tab shows every turn with its authors and model, branches, compare and merge.
+The **Exact request** tab of the Context panel is the string Send will post (same function, same
+bytes, same hash).
 
 ## How it works
 
-- One [Yjs](https://yjs.dev) document per room holds the prompt, the turns, the branches and the
+- One [Yjs](https://yjs.dev) document per room holds the prompt, the turns and the
   context. Edits travel as small CRDT updates over a private Supabase Realtime channel, so two
   people typing at the same spot never lose a letter; each browser also keeps the room offline.
-- Only the sender's browser calls the model. It appends the answer to the turn in the shared
+- Only the host's browser calls the model, with the host's key, also for prompts others send. It appends the answer to the turn in the shared
   document every ~150 ms, so everyone sees one stream - without anyone sharing a key.
 - A send lock with a heartbeat makes sure two Sends at the same moment reach the model once.
 - One pure function assembles the request; the panel shows its output and Send posts it.
@@ -75,7 +75,8 @@ Hosted on Vercel. Everything runs on free tiers.
 
 ```
 apps/web            the app
-packages/core       room model, sync, provenance, conversation tree, context assembly
+apps/android        the Android app (the same web build in a Capacitor shell)
+packages/core       room model, sync, provenance, history, context assembly
 packages/providers  model provider interface and backends
 packages/ui         design tokens and components
 packages/config     shared TypeScript / ESLint / Prettier / Tailwind config
@@ -87,10 +88,10 @@ docs/               architecture, case study, runbooks
 
 ## Tested
 
-- 245 unit tests (Vitest) across the packages, and 80 end-to-end tests (Playwright) that run in
-  Chromium, Firefox and WebKit with two to nine separate browsers per test: people typing at the
+- More than 380 unit tests (Vitest) across the packages, and 120 end-to-end tests (Playwright) with
+  several separate browsers per test: people typing at the
   same spot at once, a network cut and reconnect, one Send seen by everyone, a model key that
-  never leaves its browser, the panel's payload equal to the request body, branch / fork / merge,
+  never leaves its browser, the panel's payload equal to the request body, voice calls,
   room rules and the General chat, the public pages built ahead of time, and axe accessibility
   checks on every page.
 - Every end-to-end test runs under the production Content-Security-Policy.
@@ -116,13 +117,13 @@ forgotten when it stops). Without it the app still works, but each browser only 
 
 Useful scripts:
 
-| Command                                                 | What it does                                                                               |
-| ------------------------------------------------------- | ------------------------------------------------------------------------------------------ |
-| `pnpm test`                                             | unit tests (Vitest) in every package                                                       |
-| `pnpm lint` / `pnpm typecheck`                          | ESLint / TypeScript                                                                        |
-| `pnpm build`                                            | production build of the app                                                                |
-| `pnpm exec playwright install chromium` then `pnpm e2e` | end-to-end tests: 2-9 browsers writing together, offline/reconnect, latency, accessibility |
-| `pnpm check`                                            | every CI gate except E2E                                                                   |
+| Command                                                 | What it does                                                                                   |
+| ------------------------------------------------------- | ---------------------------------------------------------------------------------------------- |
+| `pnpm test`                                             | unit tests (Vitest) in every package                                                           |
+| `pnpm lint` / `pnpm typecheck`                          | ESLint / TypeScript                                                                            |
+| `pnpm build`                                            | production build of the app                                                                    |
+| `pnpm exec playwright install chromium` then `pnpm e2e` | end-to-end tests: several browsers writing together, offline/reconnect, latency, accessibility |
+| `pnpm check`                                            | every CI gate except E2E                                                                       |
 
 Environment variables are listed in [`.env.example`](.env.example). Locally nothing is needed: rooms
 sync through the relay. With `VITE_SUPABASE_URL` and `VITE_SUPABASE_ANON_KEY` set, the app uses that
@@ -133,9 +134,9 @@ private Realtime channel per room. Setting one up is described in
 
 ## Privacy
 
-Your model key never leaves your browser: it is not synced to other people, not sent to any
-PromptAlong server, and not logged. Only your browser talks to the model provider you choose.
-No table in the database has a column for a key.
+Your model key is kept only in your browser: it is not synced to other people, not stored and not
+logged. Providers that do not accept calls from web pages are reached through a forwarder
+(`apps/web/api/relay.ts`) that keeps nothing. No table in the database has a column for a key.
 
 Rooms close after 5 days without use and are deleted 30 days later. The full policy, the terms
 and the acceptable-use rules are on the site: [/privacy](https://promptalong.vercel.app/privacy),

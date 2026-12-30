@@ -612,6 +612,16 @@ export function PayloadView({
           testId="seg-system"
         />
       );
+    if (s.kind === 'memory')
+      return (
+        <SegmentBlock
+          key={i}
+          color="var(--c-accent)"
+          label="notes on older turns:"
+          text={s.text}
+          testId="seg-memory"
+        />
+      );
     if (s.kind === 'context')
       return (
         <SegmentBlock

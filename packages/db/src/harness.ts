@@ -13,6 +13,8 @@ export type Json = Record<string, unknown>;
  */
 export class TestDb {
   private codes = 0;
+  /** how the person signed in: `aal2` = password and a one-time code */
+  aal: 'aal1' | 'aal2' = 'aal1';
 
   private constructor(private readonly db: PGlite) {}
 
@@ -84,7 +86,7 @@ export class TestDb {
     params: unknown[] = [],
     topic = '',
   ): Promise<T[]> {
-    const claims = uid ? { sub: uid, role: 'authenticated' } : { role: 'anon' };
+    const claims = uid ? { sub: uid, role: 'authenticated', aal: this.aal } : { role: 'anon' };
     await this.db.query(`select set_config('request.jwt.claims', $1, false)`, [
       JSON.stringify(claims),
     ]);

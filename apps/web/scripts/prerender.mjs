@@ -9,6 +9,8 @@
 //   the room's code.
 // * legal/{slug}.json: the legal pages' text for moving between pages inside the app.
 // * sitemap.xml and robots.txt.
+// * app-config.json: the two public settings this build uses, for building the Android app the same
+//   way (both are in the site's own code anyway; see .env.example).
 //
 // The legal pages' text comes from the database (list_legal_pages) when VITE_SUPABASE_URL and
 // VITE_SUPABASE_ANON_KEY are set, otherwise from apps/web/content/legal (the same text the
@@ -89,19 +91,43 @@ async function legalPages() {
           slug,
           title,
           body: readFileSync(file, 'utf8'),
-          version: 1,
-          updatedAt: '2026-12-03T00:00:00.000Z',
+          version: 2,
+          updatedAt: '2026-12-29T00:00:00.000Z',
         },
       ];
     }),
   );
 }
 
+/** The admin panel's settings (credit line, About text), so the finished pages have them already. */
+async function siteConfig() {
+  const url = process.env.VITE_SUPABASE_URL?.trim();
+  const key = process.env.VITE_SUPABASE_ANON_KEY?.trim();
+  if (!url || !key) return null;
+  try {
+    const res = await fetch(`${url.replace(/\/$/u, '')}/rest/v1/rpc/public_config`, {
+      method: 'POST',
+      headers: {
+        apikey: key,
+        authorization: `Bearer ${key}`,
+        'content-type': 'application/json',
+      },
+      body: '{}',
+    });
+    if (!res.ok) return null;
+    // an announcement or a switch belongs to the moment, not to a page built hours ago
+    const { credit_line, about, prompt_ideas } = await res.json();
+    return { credit_line, about, prompt_ideas };
+  } catch {
+    return null;
+  }
+}
+
 const { render, PUBLIC_PAGES, FAQ } = await import(
   pathToFileURL(join(ssrDir, 'entry-server.js')).href
 );
 const template = readFileSync(join(outDir, 'index.html'), 'utf8');
-const legal = await legalPages();
+const [legal, config] = await Promise.all([legalPages(), siteConfig()]);
 
 function head(page, extra = '') {
   const url = `${SITE_URL}${page.path === '/' ? '/' : page.path}`;
@@ -191,8 +217,8 @@ const pages = [
 
 for (const [key, file] of pages) {
   const page = PUBLIC_PAGES[key];
-  const { html, hydration } = await render(page.path, legal);
-  const data = `<script id="pa-data" type="application/json">${scriptJson({ path: page.path, hydration })}</script>`;
+  const { html, hydration } = await render(page.path, legal, config);
+  const data = `<script id="pa-data" type="application/json">${scriptJson({ path: page.path, hydration, config })}</script>`;
   const out = head(page, fonts + structured(key)).replace(
     '<div id="root"></div>',
     `<div id="root">${html}</div>\n    ${data}`,
@@ -279,3 +305,13 @@ if (existsSync(join(outDir, '.vite')) && statSync(join(outDir, '.vite')).isDirec
   // the manifest is for this script only
 }
 console.log('prerender: done');
+
+if (process.env.VITE_SUPABASE_URL && process.env.VITE_SUPABASE_ANON_KEY) {
+  writeFileSync(
+    join(outDir, 'app-config.json'),
+    JSON.stringify({
+      VITE_SUPABASE_URL: process.env.VITE_SUPABASE_URL.trim(),
+      VITE_SUPABASE_ANON_KEY: process.env.VITE_SUPABASE_ANON_KEY.trim(),
+    }),
+  );
+}

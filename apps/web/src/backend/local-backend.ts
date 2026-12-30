@@ -62,6 +62,22 @@ export class LocalBackend implements RoomBackend {
     // no server, no numbers
   }
 
+  noteAnswer(): void {
+    // no server, no numbers
+  }
+
+  noteCall(): Promise<ActionResult> {
+    return Promise.resolve(NO_SERVER);
+  }
+
+  reportRoom(): Promise<ActionResult> {
+    return Promise.resolve(NO_SERVER);
+  }
+
+  reportError(): void {
+    // no server, nobody to tell
+  }
+
   endRoom(): Promise<ActionResult> {
     return Promise.resolve(NO_SERVER);
   }

@@ -1,5 +1,6 @@
 import * as awarenessProtocol from 'y-protocols/awareness';
 import * as Y from 'yjs';
+import { timers } from '../timers';
 import { decode64, encode64 } from './base64';
 import type { Transport, TransportStatus, WireMessage } from './transport';
 
@@ -7,7 +8,8 @@ import type { Transport, TransportStatus, WireMessage } from './transport';
  * Keeps one Yjs room document and its awareness in sync over a broadcast Transport.
  *
  * - Join / reconnect: state-vector exchange in both directions (sync1 -> sync2).
- * - Local edits: coalesced (50 ms, or 100 ms with more than 3 people) into one update with a
+ * - Local edits: sent at once after a pause, then coalesced (50 ms, or 100 ms with more than 3
+ *   people) into one update with a
  *   per-sender sequence number. A gap in a sender's sequence triggers a targeted re-sync.
  * - Awareness (cursors, names): at most one message per 100 ms from each person.
  * - Every 20 s a light re-sync; peers answer only when the asker is missing something.
@@ -56,16 +58,18 @@ export class RoomSync {
   private readonly transport: Transport;
   private readonly opts: Required<Omit<RoomSyncOptions, 'id'>>;
   private pending: Uint8Array[] = [];
-  private flushTimer: ReturnType<typeof setTimeout> | null = null;
-  private awTimer: ReturnType<typeof setTimeout> | null = null;
+  private lastFlush = 0;
+  private flushTimer: (() => void) | null = null;
+  private awTimer: (() => void) | null = null;
   private awLastSent = 0;
-  private aloneTimer: ReturnType<typeof setTimeout> | null = null;
-  private resyncTimer: ReturnType<typeof setInterval> | null = null;
+  private aloneTimer: (() => void) | null = null;
+  private resyncTimer: (() => void) | null = null;
   private seq = 0;
   private readonly lastSeq = new Map<string, number>();
   private readonly knownPeers = new Set<string>();
   private _state: SyncState = 'offline';
   private readonly stateListeners = new Set<Listener<SyncState>>();
+  private readonly signalListeners = new Set<(from: string, data: string) => void>();
   private readonly cleanups: (() => void)[] = [];
   private destroyed = false;
 
@@ -136,6 +140,17 @@ export class RoomSync {
     return n;
   }
 
+  /** A message for one other page, outside the document (voice calls). It may get lost. */
+  signal(to: string, data: string): void {
+    if (this.transport.status !== 'online' || this.destroyed) return;
+    this.send({ t: 'rtc', from: this.id, to, d: encode64(new TextEncoder().encode(data)) });
+  }
+
+  onSignal(listener: (from: string, data: string) => void): () => void {
+    this.signalListeners.add(listener);
+    return () => this.signalListeners.delete(listener);
+  }
+
   onState(listener: Listener<SyncState>): () => void {
     this.stateListeners.add(listener);
     return () => this.stateListeners.delete(listener);
@@ -148,7 +163,7 @@ export class RoomSync {
   /** Sends everything not sent yet, right now. */
   flush(): void {
     if (this.flushTimer) {
-      clearTimeout(this.flushTimer);
+      this.flushTimer();
       this.flushTimer = null;
     }
     if (this.pending.length === 0) return;
@@ -160,6 +175,7 @@ export class RoomSync {
     const update = this.pending.length === 1 ? this.pending[0] : Y.mergeUpdates(this.pending);
     this.pending = [];
     if (!update) return;
+    this.lastFlush = Date.now();
     this.seq += 1;
     this.send({ t: 'update', from: this.id, seq: this.seq, d: encode64(update) });
   }
@@ -180,10 +196,11 @@ export class RoomSync {
     }
     this.destroyed = true;
     for (const c of this.cleanups) c();
-    for (const t of [this.flushTimer, this.awTimer, this.aloneTimer]) if (t) clearTimeout(t);
-    if (this.resyncTimer) clearInterval(this.resyncTimer);
+    for (const t of [this.flushTimer, this.awTimer, this.aloneTimer]) t?.();
+    this.resyncTimer?.();
     this.transport.disconnect();
     this.stateListeners.clear();
+    this.signalListeners.clear();
   }
 
   private setState(state: SyncState): void {
@@ -200,11 +217,11 @@ export class RoomSync {
       this.setState('connecting');
       this.sendSync1();
       this.sendAwareness();
-      if (this.aloneTimer) clearTimeout(this.aloneTimer);
-      this.aloneTimer = setTimeout(() => {
+      this.aloneTimer?.();
+      this.aloneTimer = timers.timeout(() => {
         if (this._state === 'connecting') this.setState('alone');
       }, this.opts.aloneAfterMs);
-      this.resyncTimer ??= setInterval(() => {
+      this.resyncTimer ??= timers.interval(() => {
         if (this.transport.status === 'online') this.sendSync1(undefined, true);
       }, this.opts.resyncMs);
     } else {
@@ -214,8 +231,10 @@ export class RoomSync {
 
   private scheduleFlush(): void {
     if (this.flushTimer) return;
-    const wait = this.peerCount + 1 > 3 ? this.opts.coalesceBusyMs : this.opts.coalesceMs;
-    this.flushTimer = setTimeout(() => {
+    // the first change after a pause goes out at once; the ones right behind it travel together
+    const window = this.peerCount + 1 > 3 ? this.opts.coalesceBusyMs : this.opts.coalesceMs;
+    const wait = Math.max(0, Math.min(window, this.lastFlush + window - Date.now()));
+    this.flushTimer = timers.timeout(() => {
       this.flushTimer = null;
       this.flush();
     }, wait);
@@ -225,7 +244,7 @@ export class RoomSync {
     if (this.awTimer) return;
     const since = Date.now() - this.awLastSent;
     const wait = Math.max(0, this.opts.awarenessThrottleMs - since);
-    this.awTimer = setTimeout(() => {
+    this.awTimer = timers.timeout(() => {
       this.awTimer = null;
       this.sendAwareness();
     }, wait);
@@ -312,6 +331,12 @@ export class RoomSync {
           }
           if (last === undefined || seq > last) this.lastSeq.set(m.from, seq);
           if (this._state === 'alone' || this._state === 'connecting') this.setState('synced');
+          break;
+        }
+        case 'rtc': {
+          if (m.to !== this.id) break;
+          const text = new TextDecoder().decode(data);
+          for (const l of this.signalListeners) l(m.from, text);
           break;
         }
         case 'aw': {
