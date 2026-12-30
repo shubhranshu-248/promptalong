@@ -16,15 +16,15 @@
     },
     {
       "source": "/new",
-      "destination": "/app.html"
+      "destination": "/app"
     },
     {
       "source": "/pa-control",
-      "destination": "/app.html"
+      "destination": "/app"
     },
     {
       "source": "/r/:path*",
-      "destination": "/app.html"
+      "destination": "/app"
     }
   ],
   "headers": [
